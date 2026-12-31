@@ -18,12 +18,6 @@ export type PetVisualState =
   | 'thinking'
   | 'idle'
 export type ReasoningEffortTier = 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'max'
-export type SubagentRoleBadge = 'scout' | 'builder' | 'reviewer' | 'researcher' | 'planner' | 'worker'
-
-/** 宠物定位：吸附于输入框上沿（docked）或自由悬浮（floating）。 */
-export type PetPlacement =
-  | { mode: 'docked'; railRatio: number }
-  | { mode: 'floating'; viewportXRatio: number; viewportYRatio: number }
 
 export interface Rect {
   left: number
@@ -41,12 +35,10 @@ export interface PluginPreferences {
   auroraEnabled: boolean
   petEnabled: boolean
   shiny: boolean
-  muteBubbles: boolean
+  /** 内部好感计数（不再显示 UI）。 */
   affinity: number
+  /** 小鱼干库存（右键投喂消耗，每轮完成 +1）。 */
   treats: number
-  /** 自定义昵称；空字符串表示使用物种默认昵称。 */
-  nickname: string
-  petPlacement: PetPlacement
 }
 
 export interface NeonTierVisual {
@@ -399,29 +391,39 @@ export interface ConfigFormsService {
   get?: (formId: string) => ConfigFormHandle | null | undefined
 }
 
+/** Cordis 命名空间服务 `remote:agentTeams` 的方法集合。 */
+export interface AgentTeamsNamespace {
+  setEnabled?: (
+    sessionId: string,
+    enabled: boolean,
+  ) => Promise<RemoteResultLike<void> | unknown> | unknown
+}
+
+/** Cordis 命名空间服务 `remote:session` 的方法集合。 */
+export interface SessionRemoteNamespace {
+  selectModel?: (request: {
+    sessionId: string
+    provider: string
+    model: string
+    reasoningEffort?: string
+  }) => Promise<RemoteResultLike<unknown> | unknown> | unknown
+}
+
+/** Cordis 命名空间服务 `remote:subagents` 的方法集合。 */
+export interface SubagentsRemoteNamespace {
+  selectModelByUser?: (request: {
+    childSessionId: string
+    provider: string
+    model: string
+    reasoningEffort?: string
+  }) => Promise<RemoteResultLike<unknown> | unknown> | unknown
+}
+
 export interface RemoteService {
-  session?: {
-    selectModel?: (request: {
-      sessionId: string
-      provider: string
-      model: string
-      reasoningEffort?: string
-    }) => Promise<RemoteResultLike<unknown> | unknown> | unknown
-  }
-  subagents?: {
-    selectModelByUser?: (request: {
-      childSessionId: string
-      provider: string
-      model: string
-      reasoningEffort?: string
-    }) => Promise<RemoteResultLike<unknown> | unknown> | unknown
-  }
-  agentTeams?: {
-    setEnabled?: (
-      sessionId: string,
-      enabled: boolean,
-    ) => Promise<RemoteResultLike<void> | unknown> | unknown
-  }
+  session?: SessionRemoteNamespace
+  subagents?: SubagentsRemoteNamespace
+  agentTeams?: AgentTeamsNamespace
+  /** 事件订阅（仍通过 `remote` 服务本身提供）。 */
   $on?: (event: string, listener: (...args: unknown[]) => void) => (() => void) | void
 }
 
@@ -489,14 +491,6 @@ export interface DshClientContext {
   [key: string]: unknown
 }
 
-export interface BuddyStats {
-  debugging: number
-  patience: number
-  chaos: number
-  wisdom: number
-  snark: number
-}
-
 export interface ComposerRect {
   left: number
   top: number
@@ -520,21 +514,13 @@ export interface SubagentPetInput {
   mode: string
   status: 'running' | 'done' | 'error' | 'attention' | 'idle'
   taskSubject: string | null
-  speciesVariant: PetSpecies
 }
 
 export type SubagentPetPhase = 'active' | 'celebrating' | 'exiting' | 'attention'
 
 export interface SubagentPetEntry extends SubagentPetInput {
   phase: SubagentPetPhase
-  roleBadge: SubagentRoleBadge
-  roleColor: string
   enteredAt: number
   phaseChangedAt: number
   celebrating: boolean
-}
-
-export interface ToolSignal {
-  family: 'shell' | 'read' | 'edit' | 'other'
-  name: string
 }

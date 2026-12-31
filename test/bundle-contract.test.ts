@@ -54,6 +54,16 @@ describe('构建产物契约（bundle-contract）', () => {
     expect(code).not.toContain('data-ds-dark-theme')
     expect(code).not.toContain('data-ds-theme-source')
     expect(code).toContain('data-ngp-material')
+
+    // remote 命名空间动态绑定（真实 DSH 访问 remote.<ns> 需要 inject remote:<ns>）
+    expect(code).toContain('remote:agentTeams')
+    expect(code).toContain('remote:session')
+    expect(code).toContain('remote:subagents')
+    // 第一轮遗留的悬浮/属性卡/静音逻辑已彻底移除
+    expect(code).not.toContain('ngp-buddy-card')
+    expect(code).not.toContain('petPlacement')
+    expect(code).not.toContain('muteBubbles')
+    expect(code).not.toContain('ngp-snap-zone')
   })
 
   it('lib/index.js 是空 Host ESM 入口：导出 name 与空 apply，无工具/prompt 注册', async () => {
@@ -142,7 +152,8 @@ describe('构建产物契约（bundle-contract）', () => {
     expect(ctx.findSlot('conversation.session.header.utilities', 'neon-glass-pet.header')?.options.order).toBe(110)
     const observers = globalThis.__resizeObservers ?? []
     expect(observers.length).toBeGreaterThanOrEqual(1)
-    expect(vi.getTimerCount()).toBeGreaterThan(0)
+    // 空闲待命不再有常驻碎碎念计时器：apply 后无悬挂定时器
+    expect(vi.getTimerCount()).toBe(0)
 
     // dispose（模拟 Cordis fiber 卸载）
     ctx.dispose()

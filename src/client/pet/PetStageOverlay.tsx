@@ -1,17 +1,14 @@
 import * as React from 'react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
-  BUDDY_STAT_DEFINITIONS,
-  DEFAULT_NICKNAMES,
   HEART_PARTICLE_COUNT,
   PET_HEIGHT,
   PET_WIDTH,
-  PET_SPECIES_OPTIONS,
   SPECIES_LABELS,
   SPRITE_FRAME_INTERVAL_MS,
+  STATE_BUBBLE_TEXT,
 } from '../../shared/constants'
 import type {
-  PetSpecies,
   PetVisualState,
   SlotComponentProps,
   SubagentPetEntry,
@@ -19,20 +16,16 @@ import type {
 import type { PluginRuntime } from '../runtime/runtime'
 import { useBodyPortal } from '../runtime/portal'
 import { usePrefersReducedMotion, useStore } from '../controls/hooks'
-import {
-  buildStateBubble,
-  computeBuddyStats,
-  getAffinityInfo,
-  getDisplayNickname,
-  resolvePetVisualState,
-} from './buddy-interactions'
+import { resolvePetVisualState } from './buddy-interactions'
 import {
   clamp,
-  computeDragTilt,
+  evaluateReturnPath,
   exceedsDragThreshold,
-  layoutSquad,
-  resolveDropPlacement,
-  resolvePetPosition,
+  layoutDockedSquad,
+  resolveDockedPosition,
+  resolveReturnPhase,
+  returnDurationFor,
+  type SquadSlot,
 } from './pet-drag-physics'
 import {
   getFeedSprite,
@@ -40,7 +33,6 @@ import {
   spriteToRects,
   type PixelSprite,
 } from './pixel-sprites'
-import { ROLE_PROP_GLYPH } from './subagent-squad'
 
 export interface PetStageOverlayProps extends SlotComponentProps {
   runtime: PluginRuntime
@@ -49,7 +41,17 @@ export interface PetStageOverlayProps extends SlotComponentProps {
 interface DragState {
   x: number
   y: number
-  tilt: number
+}
+
+interface ReturnAnim {
+  targetId: 'main' | string
+  phase: 'fall' | 'rise'
+  fromX: number
+  fromY: number
+  toX: number
+  toY: number
+  startedAt: number
+  duration: number
 }
 
 interface PointerTrack {
@@ -59,8 +61,16 @@ interface PointerTrack {
   startPetX: number
   startPetY: number
   dragging: boolean
-  lastX: number
-  lastTime: number
+}
+
+interface MiniPointerTrack extends PointerTrack {
+  childId: string
+}
+
+const RETURN_TICK_MS = 16
+
+function miniTargetId(entry: SubagentPetEntry): string {
+  return `mini:${entry.id}`
 }
 
 function SpriteView({ sprite }: { sprite: PixelSprite }): React.ReactElement {
@@ -91,13 +101,16 @@ function SpriteView({ sprite }: { sprite: PixelSprite }): React.ReactElement {
 
 /**
  * 宠物主舞台（挂 `shell.overlay` + document.body Portal）。
- * 负责主宠物渲染/拖拽磁吸/抚摸投喂/Buddy Card、子宠物编队与 +N 名单、霓虹灯条与气泡。
+ *
+ * - 主宠物固定停靠在输入框上沿右端；子宠物与 `+N 小队` 徽章从主宠向左依次排开；
+ * - 拖动无距离限制、无虚影、无变形，只播放挣扎帧；松手后按上下方向落下 / 飞回各自槽位；
+ * - 左键点击（<5px）= 抚摸爱心；右键 = 投喂小鱼干；无 Buddy 属性卡、无悬浮模式；
+ * - 仅主宠显示三种状态气泡（思考中… / 执行命令中… / 收工！）；子宠物与主宠完全同款（36px）。
  */
 export function PetStageOverlay(props: PetStageOverlayProps): React.ReactElement {
   const { runtime } = props
   const prefs = useStore(runtime.preferences)
   const bridge = useStore(runtime.bridge.store)
-  const neon = useStore(runtime.neon.store)
   const interaction = useStore(runtime.interaction)
   const squad = useStore(runtime.squad.store)
   const composerRect = useStore(runtime.composer.store)
@@ -109,12 +122,17 @@ export function PetStageOverlay(props: PetStageOverlayProps): React.ReactElement
   dragRef.current = drag
   const pointerRef = useRef<PointerTrack | null>(null)
 
-  const [buddyOpen, setBuddyOpen] = useState(false)
-  const pinnedRef = useRef(false)
-  const buddyCardRef = useRef<HTMLDivElement | null>(null)
-  const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const [statsExpanded, setStatsExpanded] = useState(true)
-  const [nicknameDraft, setNicknameDraft] = useState(prefs.nickname)
+  const [miniDrag, setMiniDrag] = useState<(DragState & { id: string }) | null>(null)
+  const miniDragRef = useRef<(DragState & { id: string }) | null>(null)
+  miniDragRef.current = miniDrag
+  const miniPointerRef = useRef<MiniPointerTrack | null>(null)
+  const suppressMiniClickRef = useRef<string | null>(null)
+
+  const [returnAnims, setReturnAnims] = useState<ReturnAnim[]>([])
+  const returnAnimsRef = useRef<ReturnAnim[]>(returnAnims)
+  returnAnimsRef.current = returnAnims
+  const [, setReturnClock] = useState(0)
+
   const [overflowOpen, setOverflowOpen] = useState(false)
   const overflowListRef = useRef<HTMLDivElement | null>(null)
   const overflowBadgeRef = useRef<HTMLButtonElement | null>(null)
@@ -129,21 +147,23 @@ export function PetStageOverlay(props: PetStageOverlayProps): React.ReactElement
     return () => window.removeEventListener('resize', onResize)
   }, [])
 
-  // 卡片打开时同步昵称草稿
+  // 回归动画：16ms 推进，到达时长后落座并触发 landing 微弹
   useEffect(() => {
-    if (buddyOpen) setNicknameDraft(prefs.nickname)
-  }, [buddyOpen, prefs.nickname])
-
-  // 卸载时清理悬停关闭计时器
-  useEffect(
-    () => () => {
-      if (closeTimerRef.current) {
-        clearTimeout(closeTimerRef.current)
-        closeTimerRef.current = null
+    if (returnAnims.length === 0 || typeof window === 'undefined') return
+    const id = setInterval(() => {
+      const now = Date.now()
+      const current = returnAnimsRef.current
+      if (current.length === 0) return
+      const finished = current.filter(anim => now - anim.startedAt >= anim.duration)
+      if (finished.length > 0) {
+        setReturnAnims(current.filter(anim => now - anim.startedAt < anim.duration))
+        if (finished.some(anim => anim.targetId === 'main')) runtime.pulseLanding()
+      } else {
+        setReturnClock(tick => (tick % 1_000_000) + 1)
       }
-    },
-    [],
-  )
+    }, RETURN_TICK_MS)
+    return () => clearInterval(id)
+  }, [returnAnims.length, runtime])
 
   const viewport = useMemo(
     () => runtime.getViewport(),
@@ -155,8 +175,25 @@ export function PetStageOverlay(props: PetStageOverlayProps): React.ReactElement
   const vh = viewport.height
   const now = Date.now()
 
+  const basePos = resolveDockedPosition({ composerRect, viewport })
+  const mainReturn = returnAnims.find(anim => anim.targetId === 'main') ?? null
+
+  let petX = basePos.x
+  let petY = basePos.y
+  if (drag) {
+    petX = drag.x
+    petY = drag.y
+  } else if (mainReturn) {
+    const progress = mainReturn.duration > 0 ? (now - mainReturn.startedAt) / mainReturn.duration : 1
+    const pos = evaluateReturnPath(mainReturn, progress)
+    petX = pos.x
+    petY = pos.y
+  }
+
   const dragging = drag !== null
+  const mainReturning = mainReturn !== null
   const pattingActive = interaction.patKind !== null && interaction.patUntil > now
+  const refusing = interaction.refuseUntil > now && !dragging
   const visualState: PetVisualState = dragging
     ? 'dragging'
     : resolvePetVisualState({
@@ -168,10 +205,6 @@ export function PetStageOverlay(props: PetStageOverlayProps): React.ReactElement
         streaming: bridge.streaming,
         thinking: bridge.thinking,
       })
-
-  const basePos = resolvePetPosition({ placement: prefs.petPlacement, composerRect, viewport })
-  const petX = drag ? drag.x : basePos.x
-  const petY = drag ? drag.y : basePos.y
 
   // 像素帧动画定时器（reduced motion 保持静态首帧）
   const frameInterval = SPRITE_FRAME_INTERVAL_MS[visualState] ?? 400
@@ -185,67 +218,38 @@ export function PetStageOverlay(props: PetStageOverlayProps): React.ReactElement
   }, [visualState, frameInterval, reducedMotion, prefs.petEnabled])
 
   const frame: 0 | 1 = reducedMotion ? 0 : ((frameTick % 2) as 0 | 1)
-  const stats = useMemo(() => computeBuddyStats(prefs.petSpecies, prefs.nickname), [prefs.petSpecies, prefs.nickname])
-  const displayNickname = getDisplayNickname(prefs.petSpecies, prefs.nickname)
-  const affinity = getAffinityInfo(prefs.affinity)
-  const tierLabel = neon.tier === 'minimal' ? '极简' : (bridge.effort.label ?? neon.tier)
-  const toolFamily = runtime.getToolFamily()
+
+  // 仅主宠的三种状态气泡（思考中… / 执行命令中… / 收工！），拖动与回归期间不显示
+  const bubbleText = !dragging && !mainReturning ? (STATE_BUBBLE_TEXT[visualState] ?? '') : ''
 
   // -------------------------------------------------------------------------
-  // 气泡
+  // 拖拽 / 点击 / 投喂手势
   // -------------------------------------------------------------------------
-  const activeBubble = interaction.bubble && interaction.bubble.until > now ? interaction.bubble : null
-  let bubbleText = ''
-  let bubbleState: PetVisualState = visualState
-  if (!prefs.muteBubbles && prefs.petEnabled) {
-    if (visualState === 'streaming') {
-      bubbleText = ''
-    } else if (dragging) {
-      bubbleText = '要搬去哪儿～'
-      bubbleState = 'dragging'
-    } else if (activeBubble) {
-      bubbleText = activeBubble.text
-      bubbleState = activeBubble.state
-    } else if (visualState === 'thinking' || visualState === 'tool') {
-      bubbleText = buildStateBubble(visualState, interaction.patKind, {
-        stats,
-        tierLabel,
-        toolFamily,
-        random: () => 0.36,
-      })
-      bubbleState = visualState
+  const startReturn = (
+    targetId: 'main' | string,
+    fromX: number,
+    fromY: number,
+    toX: number,
+    toY: number,
+    height: number = PET_HEIGHT,
+  ): void => {
+    const phase = resolveReturnPhase(fromY + height / 2, toY + height / 2)
+    const duration = returnDurationFor(phase, reducedMotion)
+    const anim: ReturnAnim = {
+      targetId,
+      phase,
+      fromX,
+      fromY,
+      toX,
+      toY,
+      startedAt: Date.now(),
+      duration,
     }
-  }
-
-  // -------------------------------------------------------------------------
-  // 拖拽 / 点击手势
-  // -------------------------------------------------------------------------
-  const clearCloseTimer = (): void => {
-    if (closeTimerRef.current) {
-      clearTimeout(closeTimerRef.current)
-      closeTimerRef.current = null
-    }
-  }
-  const openBuddy = (pin = false): void => {
-    if (pin) pinnedRef.current = true
-    clearCloseTimer()
-    setBuddyOpen(true)
-  }
-  const scheduleBuddyClose = (): void => {
-    if (pinnedRef.current) return
-    clearCloseTimer()
-    closeTimerRef.current = setTimeout(() => {
-      closeTimerRef.current = null
-      if (!pinnedRef.current) setBuddyOpen(false)
-    }, 220)
-  }
-  const closeBuddyNow = (): void => {
-    pinnedRef.current = false
-    clearCloseTimer()
-    setBuddyOpen(false)
+    setReturnAnims(prev => [...prev.filter(item => item.targetId !== targetId), anim])
   }
 
   const onPetPointerDown = (event: React.PointerEvent<HTMLButtonElement>): void => {
+    if (mainReturning) return
     if (typeof event.button === 'number' && event.button !== 0) return
     if (typeof event.preventDefault === 'function') event.preventDefault()
     try {
@@ -262,8 +266,6 @@ export function PetStageOverlay(props: PetStageOverlayProps): React.ReactElement
       startPetX: petX,
       startPetY: petY,
       dragging: false,
-      lastX: clientX,
-      lastTime: Date.now(),
     }
   }
 
@@ -274,30 +276,19 @@ export function PetStageOverlay(props: PetStageOverlayProps): React.ReactElement
     const clientY = typeof event.clientY === 'number' ? event.clientY : 0
     const dx = clientX - track.startX
     const dy = clientY - track.startY
-    const nowMs = Date.now()
-    const dt = Math.max(1, nowMs - track.lastTime)
-    const vxPerFrame = ((clientX - track.lastX) / dt) * 16
-    track.lastX = clientX
-    track.lastTime = nowMs
     if (!track.dragging && exceedsDragThreshold(dx, dy)) {
       track.dragging = true
-      closeBuddyNow()
-      runtime.clearBubble()
     }
     if (track.dragging) {
-      const next: DragState = {
-        x: track.startPetX + dx,
-        y: track.startPetY + dy,
-        tilt: computeDragTilt(vxPerFrame),
-      }
-      setDrag(next)
+      // 无最大距离限制、不夹紧视口、无倾斜变形
+      setDrag({ x: track.startPetX + dx, y: track.startPetY + dy })
     }
   }
 
-  const finishPointer = (event: React.PointerEvent<HTMLButtonElement>, cancelled: boolean): void => {
+  const finishPetPointer = (event: React.PointerEvent<HTMLButtonElement>, cancelled: boolean): void => {
     const track = pointerRef.current
-    pointerRef.current = null
     if (!track) return
+    pointerRef.current = null
     try {
       ;(event.currentTarget as HTMLElement & { releasePointerCapture?: (id: number) => void }).releasePointerCapture?.(track.pointerId)
     } catch {
@@ -307,49 +298,99 @@ export function PetStageOverlay(props: PetStageOverlayProps): React.ReactElement
       if (!cancelled) runtime.pat()
       return
     }
-    if (cancelled) {
-      setDrag(null)
-      return
-    }
     const current = dragRef.current
-    const finalX = current ? current.x : track.startPetX + ((typeof event.clientX === 'number' ? event.clientX : track.startX) - track.startX)
-    const finalY = current ? current.y : track.startPetY + ((typeof event.clientY === 'number' ? event.clientY : track.startY) - track.startY)
-    const drop = resolveDropPlacement({
-      petX: finalX,
-      petY: finalY,
-      composerRect,
-      viewport,
-    })
-    runtime.preferences.update({ petPlacement: drop.placement })
+    const clientX = typeof event.clientX === 'number' ? event.clientX : track.startX
+    const clientY = typeof event.clientY === 'number' ? event.clientY : track.startY
+    const finalX = current ? current.x : track.startPetX + (clientX - track.startX)
+    const finalY = current ? current.y : track.startPetY + (clientY - track.startY)
     setDrag(null)
-    if (drop.docked) {
-      runtime.pulseLanding()
-    } else {
-      runtime.showBubble('自由悬浮中～双击或点「归位」贴回对话框', 'idle', 2600)
-    }
+    startReturn('main', finalX, finalY, basePos.x, basePos.y, PET_HEIGHT)
   }
 
-  const onPetPointerUp = (event: React.PointerEvent<HTMLButtonElement>): void => finishPointer(event, false)
-  const onPetPointerCancel = (event: React.PointerEvent<HTMLButtonElement>): void => finishPointer(event, true)
+  const onPetPointerUp = (event: React.PointerEvent<HTMLButtonElement>): void => finishPetPointer(event, false)
+  const onPetPointerCancel = (event: React.PointerEvent<HTMLButtonElement>): void => finishPetPointer(event, true)
 
   const onPetKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>): void => {
     if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault()
-      runtime.pat()
-    }
-  }
-
-  const onPetDoubleClick = (event: React.MouseEvent<HTMLButtonElement>): void => {
-    if (event.altKey) {
-      event.preventDefault()
-      runtime.resetPlacement()
+      if (!mainReturning) runtime.pat()
     }
   }
 
   const onPetContextMenu = (event: React.MouseEvent<HTMLButtonElement>): void => {
     event.preventDefault()
-    if (dragging) return
-    openBuddy(true)
+    if (dragging || mainReturning) return
+    runtime.feed()
+  }
+
+  // 子宠物拖拽 / 点击
+  const onMiniPointerDown = (entry: SubagentPetEntry, slot: SquadSlot, event: React.PointerEvent<HTMLButtonElement>): void => {
+    if (typeof event.button === 'number' && event.button !== 0) return
+    const targetId = miniTargetId(entry)
+    if (returnAnimsRef.current.some(anim => anim.targetId === targetId)) return
+    try {
+      ;(event.currentTarget as HTMLElement & { setPointerCapture?: (id: number) => void }).setPointerCapture?.(event.pointerId ?? 1)
+    } catch {
+      // ignore
+    }
+    suppressMiniClickRef.current = null
+    const clientX = typeof event.clientX === 'number' ? event.clientX : 0
+    const clientY = typeof event.clientY === 'number' ? event.clientY : 0
+    miniPointerRef.current = {
+      pointerId: event.pointerId ?? 1,
+      childId: entry.id,
+      startX: clientX,
+      startY: clientY,
+      startPetX: slot.x,
+      startPetY: slot.y,
+      dragging: false,
+    }
+  }
+
+  const onMiniPointerMove = (entry: SubagentPetEntry, event: React.PointerEvent<HTMLButtonElement>): void => {
+    const track = miniPointerRef.current
+    if (!track || track.childId !== entry.id) return
+    if (typeof event.pointerId === 'number' && event.pointerId !== track.pointerId) return
+    const clientX = typeof event.clientX === 'number' ? event.clientX : 0
+    const clientY = typeof event.clientY === 'number' ? event.clientY : 0
+    const dx = clientX - track.startX
+    const dy = clientY - track.startY
+    if (!track.dragging && exceedsDragThreshold(dx, dy)) {
+      track.dragging = true
+      suppressMiniClickRef.current = entry.id
+    }
+    if (track.dragging) {
+      setMiniDrag({ id: entry.id, x: track.startPetX + dx, y: track.startPetY + dy })
+    }
+  }
+
+  const finishMiniPointer = (
+    entry: SubagentPetEntry,
+    slot: SquadSlot,
+    event: React.PointerEvent<HTMLButtonElement>,
+    cancelled: boolean,
+  ): void => {
+    const track = miniPointerRef.current
+    if (!track || track.childId !== entry.id) return
+    miniPointerRef.current = null
+    try {
+      ;(event.currentTarget as HTMLElement & { releasePointerCapture?: (id: number) => void }).releasePointerCapture?.(track.pointerId)
+    } catch {
+      // ignore
+    }
+    if (!track.dragging) {
+      if (cancelled) suppressMiniClickRef.current = null
+      // 未拖拽时交给 click 事件处理跳转
+      return
+    }
+    const current = miniDragRef.current && miniDragRef.current.id === entry.id ? miniDragRef.current : null
+    const clientX = typeof event.clientX === 'number' ? event.clientX : track.startX
+    const clientY = typeof event.clientY === 'number' ? event.clientY : track.startY
+    const finalX = current ? current.x : track.startPetX + (clientX - track.startX)
+    const finalY = current ? current.y : track.startPetY + (clientY - track.startY)
+    setMiniDrag(prev => (prev && prev.id === entry.id ? null : prev))
+    if (!cancelled) suppressMiniClickRef.current = entry.id
+    startReturn(miniTargetId(entry), finalX, finalY, slot.x, slot.y, slot.height)
   }
 
   // -------------------------------------------------------------------------
@@ -361,36 +402,14 @@ export function PetStageOverlay(props: PetStageOverlayProps): React.ReactElement
 
   useEffect(() => {
     if (!prefs.petEnabled) {
-      setBuddyOpen(false)
-      pinnedRef.current = false
       setOverflowOpen(false)
       pointerRef.current = null
+      miniPointerRef.current = null
       setDrag(null)
+      setMiniDrag(null)
+      setReturnAnims([])
     }
   }, [prefs.petEnabled])
-
-  // Buddy Card：Esc / 卡片外 pointerdown 关闭（右键固定的卡片同样适用）
-  useEffect(() => {
-    if (!buddyOpen) return
-    const closeOutside = (event: Event): void => {
-      const target = event.target as Node | null
-      if (target && buddyCardRef.current?.contains(target)) return
-      closeBuddyNow()
-    }
-    const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') closeBuddyNow()
-    }
-    document.addEventListener('pointerdown', closeOutside)
-    document.addEventListener('mousedown', closeOutside)
-    document.addEventListener('keydown', onKeyDown)
-    return () => {
-      document.removeEventListener('pointerdown', closeOutside)
-      document.removeEventListener('mousedown', closeOutside)
-      document.removeEventListener('keydown', onKeyDown)
-    }
-    // closeBuddyNow 仅操作 refs 与 setState，引用最新闭包即可
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [buddyOpen])
 
   useEffect(() => {
     if (!overflowOpen) return
@@ -416,48 +435,46 @@ export function PetStageOverlay(props: PetStageOverlayProps): React.ReactElement
   // -------------------------------------------------------------------------
   // 派生渲染数据
   // -------------------------------------------------------------------------
-  const teamCrown = squad.teamEnabled
+  const species = prefs.petSpecies
+  // 只要有活跃子宠物在场就戴皇冠（与团队协作开关无关；无子宠物不戴）
+  const crown = squad.total > 0
+  const spriteVisual: PetVisualState = refusing && visualState === 'idle' ? 'error' : visualState
   const mainSprite: PixelSprite =
     pattingActive && interaction.patKind === 'feed'
-      ? getFeedSprite(prefs.petSpecies, frame, { shiny: prefs.shiny, crown: teamCrown, headset: teamCrown })
-      : getSprite(prefs.petSpecies, visualState, frame, {
-          shiny: prefs.shiny,
-          crown: teamCrown,
-          headset: teamCrown,
-        })
+      ? getFeedSprite(species, frame, { shiny: prefs.shiny, crown })
+      : getSprite(species, spriteVisual, frame, { shiny: prefs.shiny, crown })
 
   const bubbleStyle: React.CSSProperties = {
-    left: `${clamp(petX + PET_WIDTH / 2 - 110, 8, Math.max(8, vw - 228))}px`,
-    top: `${Math.max(8, petY - 44)}px`,
+    left: `${clamp(petX + PET_WIDTH / 2 - 80, 4, Math.max(4, vw - 168))}px`,
+    top: `${Math.max(4, petY - 26)}px`,
   }
 
   const particles = pattingActive
     ? Array.from({ length: interaction.patKind === 'feed' ? 2 : HEART_PARTICLE_COUNT }, (_, index) => ({
         key: `${interaction.patBurstId}-${index}`,
         kind: interaction.patKind === 'feed' ? ('fish' as const) : ('heart' as const),
-        left: petX + PET_WIDTH / 2 + (index - (interaction.patKind === 'feed' ? 0.5 : 1)) * 16,
-        top: petY + 4 + (index % 2) * 8,
-        drift: (index % 2 === 0 ? -1 : 1) * (8 + index * 5),
+        left: petX + PET_WIDTH / 2 + (index - (interaction.patKind === 'feed' ? 0.5 : 1)) * 10,
+        top: petY + 2 + (index % 2) * 5,
+        drift: (index % 2 === 0 ? -1 : 1) * (6 + index * 4),
       }))
     : []
 
-  const squadLayout = layoutSquad({
-    mainX: petX,
-    mainY: petY,
+  // 子宠物/徽章槽位基于主宠的固定停靠槽位（主宠被拖走时队伍留在原位）
+  const squadLayout = layoutDockedSquad({
+    mainX: basePos.x,
+    mainY: basePos.y,
     count: squad.visible.length,
     viewportWidth: vw,
     viewportHeight: vh,
   })
+  const badgeSlot = squadLayout.badge
 
-  const cardLeft = clamp(petX + PET_WIDTH + 10, 8, Math.max(8, vw - 280))
-  const spaceBelow = vh - (petY + PET_HEIGHT)
-  const cardAbove = spaceBelow < 360
-  const cardTop = cardAbove
-    ? Math.max(8, petY - 348)
-    : Math.min(Math.max(8, vh - 368), petY + PET_HEIGHT + 8)
-
-  const overflowLeft = clamp(squadLayout.badge.x - 110, 8, Math.max(8, vw - 232))
-  const overflowTop = clamp(Math.max(8, squadLayout.badge.y - 40 - Math.max(1, squad.entries.length) * 40), 8, Math.max(8, vh - 280))
+  const overflowLeft = clamp(badgeSlot.x - 110, 8, Math.max(8, vw - 232))
+  const overflowTop = clamp(
+    Math.max(8, badgeSlot.y - 8 - Math.max(1, squad.entries.length) * 36),
+    8,
+    Math.max(8, vh - 260),
+  )
 
   const wrapWithPortal = (node: React.ReactNode): React.ReactNode =>
     portal ? React.createElement(portal, null, node) : node
@@ -477,22 +494,6 @@ export function PetStageOverlay(props: PetStageOverlayProps): React.ReactElement
       />
     ) : null
 
-  const snapZone =
-    dragging && composerRect && composerRect.width > 0 ? (
-      <div
-        className="ngp-snap-zone"
-        data-testid="ngp-snap-zone"
-        style={{
-          left: `${composerRect.left - 6}px`,
-          top: `${composerRect.top - 16}px`,
-          width: `${composerRect.width + 12}px`,
-          height: '44px',
-        }}
-      >
-        松手吸附到输入框上沿
-      </div>
-    ) : null
-
   if (!prefs.petEnabled) {
     return (
       <div className="ngp-stage" data-testid="ngp-stage" data-pet-hidden="true">
@@ -501,9 +502,17 @@ export function PetStageOverlay(props: PetStageOverlayProps): React.ReactElement
     )
   }
 
-  const onMiniClick = (entry: SubagentPetEntry): void => {
+  const openSubagent = (entry: SubagentPetEntry): void => {
     if (entry.mode === 'external') return
     runtime.openSubagentChat(entry)
+  }
+
+  const onMiniClick = (entry: SubagentPetEntry): void => {
+    if (suppressMiniClickRef.current === entry.id) {
+      suppressMiniClickRef.current = null
+      return
+    }
+    openSubagent(entry)
   }
 
   const overflowList = overflowOpen ? (
@@ -524,14 +533,12 @@ export function PetStageOverlay(props: PetStageOverlayProps): React.ReactElement
           data-testid="ngp-overflow-item"
           data-child-id={entry.id}
           data-phase={entry.phase}
-          style={{ ['--ngp-role-color' as string]: entry.roleColor }}
           disabled={entry.mode === 'external'}
           onClick={() => {
             setOverflowOpen(false)
-            onMiniClick(entry)
+            openSubagent(entry)
           }}
         >
-          <span className="ngp-role-dot" aria-hidden="true" />
           <span className="ngp-overflow-item-text">
             <span className="ngp-overflow-item-name">
               @{entry.name}
@@ -547,169 +554,6 @@ export function PetStageOverlay(props: PetStageOverlayProps): React.ReactElement
   ) : null
   const overflowListWrapped = overflowList ? wrapWithPortal(overflowList) : null
 
-  const buddyCard =
-    buddyOpen && !dragging ? (
-      <div
-        ref={buddyCardRef}
-        className="ngp-panel ngp-buddy-card"
-        data-testid="ngp-buddy-card"
-        data-placement={cardAbove ? 'above' : 'below'}
-        role="dialog"
-        aria-label="Buddy 属性卡"
-        style={{ left: `${cardLeft}px`, top: `${cardTop}px` }}
-        onPointerEnter={clearCloseTimer}
-        onPointerLeave={scheduleBuddyClose}
-        onMouseEnter={clearCloseTimer}
-        onMouseLeave={scheduleBuddyClose}
-        onContextMenu={(event) => event.preventDefault()}
-      >
-        <button
-          type="button"
-          className="ngp-buddy-close"
-          data-testid="ngp-buddy-close"
-          aria-label="关闭 Buddy 属性卡"
-          title="关闭 (Esc)"
-          onClick={closeBuddyNow}
-        >
-          ×
-        </button>
-        <div className="ngp-buddy-head">
-          <div className="ngp-buddy-avatar">
-            <SpriteView
-              sprite={getSprite(prefs.petSpecies, 'idle', 0, { shiny: prefs.shiny, crown: teamCrown })}
-            />
-          </div>
-          <div className="ngp-buddy-ident">
-            <div className="ngp-buddy-name-row">
-              <input
-                className="ngp-nickname-input"
-                data-testid="ngp-nickname-input"
-                aria-label="宠物昵称"
-                value={nicknameDraft}
-                placeholder={DEFAULT_NICKNAMES[prefs.petSpecies]}
-                maxLength={16}
-                onChange={(event) => {
-                  const raw = event.target.value
-                  setNicknameDraft(raw)
-                  runtime.preferences.update({ nickname: raw.slice(0, 16) })
-                }}
-              />
-              <button
-                type="button"
-                className="ngp-chip"
-                data-testid="ngp-card-shiny"
-                aria-pressed={prefs.shiny}
-                title="切换 Shiny 异色"
-                onClick={() => runtime.preferences.update({ shiny: !prefs.shiny })}
-              >
-                ✨ Shiny
-              </button>
-            </div>
-            <div className="ngp-buddy-meta">
-              <span>{SPECIES_LABELS[prefs.petSpecies]}</span>
-              <span>·</span>
-              <span data-testid="ngp-card-affinity">好感 {prefs.affinity} · {affinity.title}</span>
-              <span>·</span>
-              <span data-testid="ngp-card-treats">小鱼干 {prefs.treats}</span>
-            </div>
-          </div>
-        </div>
-
-        <div className="ngp-buddy-affinity">
-          <span>Lv.{affinity.level} {affinity.title}</span>
-          <strong>{affinity.next === null ? 'MAX' : `下一级 ${affinity.next}`}</strong>
-        </div>
-
-        <button
-          type="button"
-          className="ngp-buddy-toggle-stats"
-          data-testid="ngp-stats-toggle"
-          aria-expanded={statsExpanded}
-          onClick={() => setStatsExpanded(value => !value)}
-        >
-          <span>属性卡 (Buddy Card)</span>
-          <span aria-hidden="true">{statsExpanded ? '▾' : '▸'}</span>
-        </button>
-        {statsExpanded ? (
-          <div className="ngp-stats" data-testid="ngp-buddy-stats">
-            {BUDDY_STAT_DEFINITIONS.map((def) => {
-              const value = stats[def.key]
-              return (
-                <div className="ngp-stat-row" data-stat={def.key} key={def.key}>
-                  <span className="ngp-stat-label">
-                    {def.en}
-                    <em>{def.zh}</em>
-                  </span>
-                  <span className="ngp-stat-value" data-testid={`ngp-stat-${def.key}`}>{value}</span>
-                  <span className="ngp-stat-bar" aria-hidden="true">
-                    <span style={{ width: `${value}%` }} />
-                  </span>
-                </div>
-              )
-            })}
-          </div>
-        ) : null}
-
-        <div className="ngp-buddy-actions">
-          <button
-            type="button"
-            className="ngp-btn"
-            data-primary="true"
-            data-testid="ngp-feed-button"
-            title="投喂小鱼干：好感 +5"
-            onClick={() => runtime.feed()}
-          >
-            🐟 投喂 ({prefs.treats})
-          </button>
-          <button
-            type="button"
-            className="ngp-btn"
-            data-testid="ngp-species-cycle"
-            title="切换宠物物种"
-            onClick={() => {
-              const order = PET_SPECIES_OPTIONS.map(option => option.value)
-              const next = order[(order.indexOf(prefs.petSpecies) + 1) % order.length] as PetSpecies
-              runtime.preferences.update({ petSpecies: next })
-            }}
-          >
-            换宠
-          </button>
-          <button
-            type="button"
-            className="ngp-btn"
-            data-testid="ngp-mute-button"
-            aria-pressed={prefs.muteBubbles}
-            onClick={() => runtime.preferences.update({ muteBubbles: !prefs.muteBubbles })}
-          >
-            {prefs.muteBubbles ? '🔇 已静音' : '🔊 静音'}
-          </button>
-          <button
-            type="button"
-            className="ngp-btn"
-            data-testid="ngp-reset-button"
-            onClick={() => {
-              runtime.resetPlacement()
-              closeBuddyNow()
-            }}
-          >
-            ⌂ 归位
-          </button>
-          <button
-            type="button"
-            className="ngp-btn"
-            data-testid="ngp-hide-button"
-            onClick={() => {
-              closeBuddyNow()
-              runtime.preferences.update({ petEnabled: false })
-            }}
-          >
-            🙈 隐藏
-          </button>
-        </div>
-      </div>
-    ) : null
-  const buddyWrapped = buddyCard ? wrapWithPortal(buddyCard) : null
-
   const landing = interaction.landingUntil > now
 
   return (
@@ -721,7 +565,6 @@ export function PetStageOverlay(props: PetStageOverlayProps): React.ReactElement
         data-side={squadLayout.side}
       >
         {neonFrame}
-        {snapZone}
 
         {particles.map(particle => (
           <span
@@ -744,7 +587,7 @@ export function PetStageOverlay(props: PetStageOverlayProps): React.ReactElement
           <div
             className="ngp-bubble"
             data-testid="ngp-bubble"
-            data-ngp-state={bubbleState}
+            data-ngp-state={visualState}
             role="status"
             style={bubbleStyle}
           >
@@ -757,29 +600,26 @@ export function PetStageOverlay(props: PetStageOverlayProps): React.ReactElement
           className="ngp-pet"
           data-testid="ngp-main-pet"
           data-ngp-state={visualState}
-          data-ngp-species={prefs.petSpecies}
+          data-ngp-species={species}
           data-shiny={prefs.shiny ? 'true' : 'false'}
           data-dragging={dragging ? 'true' : 'false'}
-          data-mode={basePos.mode}
+          data-mode="docked"
           data-fallback={basePos.usingFallback ? 'true' : 'false'}
           data-landing={landing ? 'true' : 'false'}
-          data-team-crown={teamCrown ? 'true' : 'false'}
-          aria-label={`像素宠物 ${displayNickname}（${visualState}）`}
+          data-team-crown={crown ? 'true' : 'false'}
+          data-refuse={refusing ? 'true' : 'false'}
+          data-returning={mainReturn ? mainReturn.phase : 'false'}
+          aria-label={`像素宠物 ${SPECIES_LABELS[species]}（${visualState}），点击抚摸 · 右键投喂 · 拖动`}
+          title={`${SPECIES_LABELS[species]} · 点击抚摸 · 右键投喂 · 拖动`}
           style={{
             left: `${petX}px`,
             top: `${petY}px`,
-            transform: drag && drag.tilt !== 0 ? `rotate(${drag.tilt.toFixed(2)}deg)` : undefined,
           }}
           onPointerDown={onPetPointerDown}
           onPointerMove={onPetPointerMove}
           onPointerUp={onPetPointerUp}
           onPointerCancel={onPetPointerCancel}
-          onDoubleClick={onPetDoubleClick}
           onContextMenu={onPetContextMenu}
-          onPointerEnter={() => openBuddy(false)}
-          onPointerLeave={scheduleBuddyClose}
-          onMouseEnter={() => openBuddy(false)}
-          onMouseLeave={scheduleBuddyClose}
           onKeyDown={onPetKeyDown}
         >
           <span className="ngp-pet-sprite" data-testid="ngp-pet-sprite">
@@ -788,81 +628,77 @@ export function PetStageOverlay(props: PetStageOverlayProps): React.ReactElement
         </button>
 
         {squad.visible.map((entry, index) => {
-          const pos = squadLayout.positions[index]
-          if (!pos) return null
-          const miniSpriteState: PetVisualState =
-            entry.phase === 'celebrating'
+          const slot = squadLayout.positions[index]
+          if (!slot) return null
+          const targetId = miniTargetId(entry)
+          const miniReturn = returnAnims.find(anim => anim.targetId === targetId) ?? null
+          const miniDragging = miniDrag?.id === entry.id
+          let miniX = slot.x
+          let miniY = slot.y
+          if (miniDragging && miniDrag) {
+            miniX = miniDrag.x
+            miniY = miniDrag.y
+          } else if (miniReturn) {
+            const progress = miniReturn.duration > 0 ? (now - miniReturn.startedAt) / miniReturn.duration : 1
+            const pos = evaluateReturnPath(miniReturn, progress)
+            miniX = pos.x
+            miniY = pos.y
+          }
+          const miniVisual: PetVisualState = miniDragging
+            ? 'dragging'
+            : entry.phase === 'celebrating'
               ? 'done'
               : entry.phase === 'attention'
                 ? 'error'
                 : entry.status === 'running'
                   ? 'streaming'
                   : 'idle'
-          const miniSprite = getSprite(entry.speciesVariant, miniSpriteState, frame, {
-            shiny: prefs.shiny,
-            roleBadge: entry.roleBadge,
-            roleColor: entry.roleColor,
-          })
-          let miniBubble = ''
-          if (!prefs.muteBubbles) {
-            const base = `@${entry.name}`
-            const task = squad.teamEnabled
-              ? (entry.taskSubject ? ` · ${entry.taskSubject}` : ' · 待命')
-              : ''
-            const suffix = entry.phase === 'celebrating' ? ' ✦交卷' : entry.phase === 'attention' ? ' !' : ''
-            miniBubble = `${base}${task}${suffix}`
-          }
-          const bubbleLeft = clamp(pos.x + pos.width / 2 - 60, 8, Math.max(8, vw - 136))
+          // 子宠物与主宠完全同款：同物种、同 Shiny、同 36px、无角色色环/道具/气泡
+          const miniSprite = getSprite(species, miniVisual, frame, { shiny: prefs.shiny })
           return (
-            <React.Fragment key={entry.id}>
-              <button
-                type="button"
-                className="ngp-mini"
-                data-testid="ngp-mini-pet"
-                data-child-id={entry.id}
-                data-phase={entry.phase}
-                data-role={entry.roleBadge}
-                data-mode={entry.mode}
-                data-external={entry.mode === 'external' ? 'true' : 'false'}
-                style={{
-                  left: `${pos.x}px`,
-                  top: `${pos.y}px`,
-                  width: `${pos.width}px`,
-                  height: `${pos.height}px`,
-                  ['--ngp-role-color' as string]: entry.roleColor,
-                }}
-                aria-label={`子宠物 @${entry.name}${entry.phase === 'celebrating' ? '（交卷庆祝中）' : ''}`}
-                title={entry.taskSubject ? `@${entry.name} · ${entry.taskSubject}` : `@${entry.name}`}
-                onClick={() => onMiniClick(entry)}
-              >
-                <span className="ngp-mini-sprite">
-                  <SpriteView sprite={miniSprite} />
-                </span>
-                <span className="ngp-mini-prop" aria-hidden="true">{ROLE_PROP_GLYPH[entry.roleBadge]}</span>
-              </button>
-              {miniBubble && entry.phase !== 'exiting' ? (
-                <span
-                  className="ngp-mini-bubble"
-                  data-testid="ngp-mini-bubble"
-                  data-child-id={entry.id}
-                  style={{ left: `${bubbleLeft}px`, top: `${Math.max(8, pos.y - 22)}px` }}
-                >
-                  {miniBubble}
-                </span>
-              ) : null}
-            </React.Fragment>
+            <button
+              key={entry.id}
+              type="button"
+              className="ngp-mini"
+              data-testid="ngp-mini-pet"
+              data-child-id={entry.id}
+              data-phase={entry.phase}
+              data-mode={entry.mode}
+              data-external={entry.mode === 'external' ? 'true' : 'false'}
+              data-ngp-state={miniVisual}
+              data-dragging={miniDragging ? 'true' : 'false'}
+              data-returning={miniReturn ? miniReturn.phase : 'false'}
+              style={{
+                left: `${miniX}px`,
+                top: `${miniY}px`,
+                width: `${slot.width}px`,
+                height: `${slot.height}px`,
+              }}
+              aria-label={`子宠物 @${entry.name}${entry.phase === 'celebrating' ? '（交卷庆祝中）' : ''}`}
+              title={entry.taskSubject ? `@${entry.name} · ${entry.taskSubject}` : `@${entry.name}`}
+              onPointerDown={(event) => onMiniPointerDown(entry, slot, event)}
+              onPointerMove={(event) => onMiniPointerMove(entry, event)}
+              onPointerUp={(event) => finishMiniPointer(entry, slot, event, false)}
+              onPointerCancel={(event) => finishMiniPointer(entry, slot, event, true)}
+              onContextMenu={(event) => event.preventDefault()}
+              onClick={() => onMiniClick(entry)}
+            >
+              <span className="ngp-mini-sprite">
+                <SpriteView sprite={miniSprite} />
+              </span>
+            </button>
           )
         })}
 
-        {squad.overflowCount > 0 && squadLayout.badge.visible ? (
+        {squad.overflowCount > 0 && badgeSlot.visible ? (
           <button
             ref={overflowBadgeRef}
             type="button"
             className="ngp-squad-badge"
             data-testid="ngp-overflow-badge"
             style={{
-              left: `${squadLayout.badge.x}px`,
-              top: `${squadLayout.badge.y}px`,
+              left: `${badgeSlot.x}px`,
+              top: `${badgeSlot.y}px`,
             }}
             aria-expanded={overflowOpen}
             aria-label={`展开其余 ${squad.overflowCount} 个子代理`}
@@ -872,7 +708,6 @@ export function PetStageOverlay(props: PetStageOverlayProps): React.ReactElement
           </button>
         ) : null}
       </div>
-      {buddyWrapped}
       {overflowListWrapped}
     </>
   )

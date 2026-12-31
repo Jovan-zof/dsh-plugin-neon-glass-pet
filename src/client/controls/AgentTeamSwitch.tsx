@@ -21,8 +21,9 @@ export interface AgentTeamSwitchProps extends SlotComponentProps {
 /**
  * 智能体团队协作开关（挂 `conversation.input.left`，id `neon-glass-pet.team-switch`，order 210）。
  *
- * - 读取 `useProjection('agentTeam')`；开启/关闭调用 `ctx.remote.agentTeams.setEnabled(sessionId, enabled)`
- *   并同步 `configForms.get('agent-team').set('defaultEnabled', enabled)`；
+ * - 读取 `useProjection('agentTeam')`；开启/关闭经动态注入的 `remote:agentTeams` 命名空间调用
+ *   `setEnabled(sessionId, enabled)` 并同步 `configForms.get('agent-team').set('defaultEnabled', enabled)`；
+ * - 真实 DSH 中访问 `remote.agentTeams` 需要 fiber 显式 inject `remote:agentTeams`（见 SessionBridge）；
  * - 子会话（`subagent !== null` 或 `origin === 'subagent'`）只读锁定「继承团队」；
  * - 已发过请求的会话（`modelSelection.lastUsed !== null`）关闭时先通过 document.body Portal 二次确认，
  *   开启则一键直开。
@@ -117,7 +118,7 @@ export function AgentTeamSwitch(props: AgentTeamSwitchProps): React.ReactElement
       }}
     >
       <div
-        className="ngp-modal ngp-panel"
+        className="ngp-modal"
         role="dialog"
         aria-modal="true"
         aria-labelledby="ngp-team-confirm-title"
@@ -199,7 +200,9 @@ export function AgentTeamSwitch(props: AgentTeamSwitchProps): React.ReactElement
         </button>
       )}
       {errorText && !confirmOpen ? (
-        <span role="alert" style={{ fontSize: 10, opacity: 0.85 }}>{errorText}</span>
+        <span className="ngp-inline-error" role="alert" data-testid="ngp-team-error">
+          {errorText}
+        </span>
       ) : null}
       {confirmDialog
         ? portal

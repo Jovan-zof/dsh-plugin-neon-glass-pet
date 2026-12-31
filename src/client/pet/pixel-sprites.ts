@@ -1,6 +1,6 @@
-import type { PetSpecies, PetVisualState, SubagentRoleBadge } from '../../shared/types'
+import type { PetSpecies, PetVisualState } from '../../shared/types'
 
-/** 像素矩阵边长（12×12 像素格）。 */
+/** 像素矩阵边长（12×12 像素格；36px 显示时每格 3px，crisp 像素风）。 */
 export const SPRITE_SIZE = 12
 
 export interface PixelSprite {
@@ -12,14 +12,8 @@ export interface PixelSprite {
 
 export interface SpriteOptions {
   shiny?: boolean
-  /** 队长皇冠（Agent Team 开启时主宠物佩戴）。 */
+  /** 队长皇冠（只要有活跃子宠物在场，主宠物就佩戴）。 */
   crown?: boolean
-  /** 指挥耳机（Agent Team 开启时主宠物佩戴）。 */
-  headset?: boolean
-  /** 子宠物分工小道具徽标。 */
-  roleBadge?: SubagentRoleBadge
-  /** 子宠物分工色（用于 L 调色板）。 */
-  roleColor?: string
 }
 
 const BASE_PALETTES: Record<PetSpecies, Record<string, string>> = {
@@ -169,6 +163,22 @@ const BASE_FRAMES: Record<PetSpecies, [string[], string[]]> = {
   ],
 }
 
+/** 各物种挣扎帧（双鳍/四肢乱扑腾）的附加像素层。 */
+const STRUGGLE_OVERLAYS: Record<PetSpecies, [readonly string[], readonly string[]]> = {
+  whale: [
+    ['BB', 'BB'],
+    ['..BB', '..BB'],
+  ],
+  cat: [
+    ['BB', 'BB'],
+    ['WW', 'WW'],
+  ],
+  otter: [
+    ['BB', 'BB'],
+    ['..BB', '..BB'],
+  ],
+}
+
 type Grid = string[][]
 
 function toGrid(rows: readonly string[]): Grid {
@@ -207,36 +217,25 @@ function replaceChar(grid: Grid, from: string, to: string): void {
 }
 
 const CROWN_PATTERN = ['.Y.Y.', 'YYYYY', 'YYYYY']
-const HEADSET_PATTERN = ['..CCCCCCCC..', '.C........C.']
 const KEYBOARD_A = ['KKKKKKKK', 'KSKSKSKS']
 const KEYBOARD_B = ['KKKKKKKK', 'SKSKSKSK']
 const FISH_PATTERN = ['..YY', 'YYYY', '..YY']
 const STAR_PATTERN = ['G.G', '.Y.', 'G.G']
 const SWEAT_PATTERN = ['.C', 'C.', '.C']
 
-const ROLE_PATTERNS: Record<SubagentRoleBadge, readonly string[]> = {
-  scout: ['LLL', 'L.L', 'LLL'],
-  builder: ['..L', '.L.', 'L.L'],
-  reviewer: ['L.L', 'LLL', '.L.'],
-  researcher: ['.L.', 'LLL', '.L.'],
-  planner: ['L.L', 'LLL', 'L.L'],
-  worker: ['LLL', 'L.L', '...'],
-}
-
 /** 物种 + Shiny 的像素调色板。 */
 export function getSpritePalette(
   species: PetSpecies,
-  opts: Pick<SpriteOptions, 'shiny' | 'roleColor'> = {},
+  opts: Pick<SpriteOptions, 'shiny'> = {},
 ): Record<string, string> {
   const base = { ...(BASE_PALETTES[species] ?? BASE_PALETTES.whale) }
   if (opts.shiny) Object.assign(base, SHINY_PALETTES[species] ?? SHINY_PALETTES.whale)
-  if (opts.roleColor) base.L = opts.roleColor
   return base
 }
 
 /**
  * 获取某物种在指定状态下的像素帧（frame 0/1）。
- * 所有状态共用基础体态，用像素叠加层区分（思考泡泡、键盘、水花、星星、汗滴、扑腾鳍、小鱼干等）。
+ * 所有状态共用基础体态，用像素叠加层区分（思考泡泡、键盘、水花、星星、汗滴、挣扎鳍/爪等）。
  */
 export function getSprite(
   species: PetSpecies,
@@ -275,15 +274,23 @@ export function getSprite(
       overlay(grid, frame === 0 ? SWEAT_PATTERN : ['.C', 'C.', '..'], 10, 1)
       overlay(grid, ['R', 'R'].slice(frame === 0 ? 0 : 1), 4, 0)
       break
-    case 'dragging':
+    case 'dragging': {
+      // 挣扎帧：双鳍/四肢上下乱扑腾（2 帧循环，无拉伸/倾斜变形）
+      const [up, down] = STRUGGLE_OVERLAYS[species] ?? STRUGGLE_OVERLAYS.whale
+      const pattern = frame === 0 ? up : down
       if (frame === 0) {
-        overlay(grid, ['BB', 'BB'], 0, 3)
-        overlay(grid, ['BB', 'BB'], 10, 3)
+        overlay(grid, pattern, 0, 4)
+        overlay(grid, pattern, SPRITE_SIZE - (pattern[0]?.length ?? 2), 4)
+        overlay(grid, ['C'], 2, 1)
+        overlay(grid, ['C'], 9, 1)
       } else {
-        overlay(grid, ['BB', 'BB'], 0, 4)
-        overlay(grid, ['BB', 'BB'], 10, 4)
+        overlay(grid, pattern, 0, 6)
+        overlay(grid, pattern, SPRITE_SIZE - (pattern[0]?.length ?? 2), 6)
+        overlay(grid, ['C'], 1, 3)
+        overlay(grid, ['C'], 10, 3)
       }
       break
+    }
     case 'patting':
       replaceChar(grid, 'E', 'P')
       overlay(grid, STAR_PATTERN, 0, 1)
@@ -294,8 +301,6 @@ export function getSprite(
   }
 
   if (opts.crown) overlay(grid, CROWN_PATTERN, 4, 0)
-  if (opts.headset) overlay(grid, HEADSET_PATTERN, 0, 2)
-  if (opts.roleBadge) overlay(grid, ROLE_PATTERNS[opts.roleBadge], 9, 0)
 
   return {
     width: SPRITE_SIZE,

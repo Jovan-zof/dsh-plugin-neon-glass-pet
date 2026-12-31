@@ -1,8 +1,5 @@
 import {
-  DEFAULT_PET_PLACEMENT,
   DEFAULT_PREFERENCES,
-  RAIL_RATIO_MAX,
-  RAIL_RATIO_MIN,
   STORAGE_KEY,
   TREATS_INITIAL,
   TREATS_MAX,
@@ -10,7 +7,6 @@ import {
 import type {
   DshClientContext,
   GlassMaterial,
-  PetPlacement,
   PetSpecies,
   PluginPreferences,
 } from '../../shared/types'
@@ -28,32 +24,16 @@ function isFiniteNumber(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value)
 }
 
-/** 规范化宠物定位，越界比例一律夹紧到合法区间。 */
-export function sanitizePlacement(raw: unknown): PetPlacement {
-  if (!raw || typeof raw !== 'object') return { ...DEFAULT_PET_PLACEMENT }
-  const candidate = raw as Partial<PetPlacement> & Record<string, unknown>
-  if (candidate.mode === 'floating') {
-    const x = isFiniteNumber(candidate.viewportXRatio) ? clamp(candidate.viewportXRatio, 0, 1) : 0.06
-    const y = isFiniteNumber(candidate.viewportYRatio) ? clamp(candidate.viewportYRatio, 0, 1) : 0.7
-    return { mode: 'floating', viewportXRatio: x, viewportYRatio: y }
-  }
-  if (candidate.mode === 'docked') {
-    const ratio = isFiniteNumber(candidate.railRatio)
-      ? clamp(candidate.railRatio, RAIL_RATIO_MIN, RAIL_RATIO_MAX)
-      : DEFAULT_PET_PLACEMENT.mode === 'docked'
-        ? DEFAULT_PET_PLACEMENT.railRatio
-        : 0.08
-    return { mode: 'docked', railRatio: ratio }
-  }
-  return { ...DEFAULT_PET_PLACEMENT }
-}
-
-/** 校验并补全任意来源（localStorage / configForms / 测试夹具）的偏好。 */
+/**
+ * 校验并补全任意来源（localStorage / configForms / 测试夹具）的偏好。
+ * 旧版本遗留字段（muteBubbles / nickname / petPlacement，包括 floating 定位）会被自然忽略，
+ * 不会导致崩溃或恢复自由悬浮。
+ */
 export function sanitizePreferences(
   raw: Partial<PluginPreferences> | null | undefined,
 ): PluginPreferences {
   if (!raw || typeof raw !== 'object') {
-    return { ...DEFAULT_PREFERENCES, petPlacement: { ...DEFAULT_PET_PLACEMENT } }
+    return { ...DEFAULT_PREFERENCES }
   }
   return {
     material: VALID_MATERIALS.has(raw.material as GlassMaterial)
@@ -71,26 +51,13 @@ export function sanitizePreferences(
     petEnabled:
       typeof raw.petEnabled === 'boolean' ? raw.petEnabled : DEFAULT_PREFERENCES.petEnabled,
     shiny: typeof raw.shiny === 'boolean' ? raw.shiny : DEFAULT_PREFERENCES.shiny,
-    muteBubbles:
-      typeof raw.muteBubbles === 'boolean' ? raw.muteBubbles : DEFAULT_PREFERENCES.muteBubbles,
     affinity: isFiniteNumber(raw.affinity) && raw.affinity >= 0
       ? Math.floor(raw.affinity)
       : DEFAULT_PREFERENCES.affinity,
     treats: isFiniteNumber(raw.treats)
       ? clamp(Math.floor(raw.treats), 0, TREATS_MAX)
       : TREATS_INITIAL,
-    nickname: typeof raw.nickname === 'string' ? raw.nickname.slice(0, 16) : '',
-    petPlacement: sanitizePlacement(raw.petPlacement),
   }
-}
-
-function samePlacement(a: PetPlacement, b: PetPlacement): boolean {
-  if (a.mode !== b.mode) return false
-  if (a.mode === 'docked' && b.mode === 'docked') return a.railRatio === b.railRatio
-  if (a.mode === 'floating' && b.mode === 'floating') {
-    return a.viewportXRatio === b.viewportXRatio && a.viewportYRatio === b.viewportYRatio
-  }
-  return false
 }
 
 function samePreferences(a: PluginPreferences, b: PluginPreferences): boolean {
@@ -101,11 +68,8 @@ function samePreferences(a: PluginPreferences, b: PluginPreferences): boolean {
     a.auroraEnabled === b.auroraEnabled &&
     a.petEnabled === b.petEnabled &&
     a.shiny === b.shiny &&
-    a.muteBubbles === b.muteBubbles &&
     a.affinity === b.affinity &&
-    a.treats === b.treats &&
-    a.nickname === b.nickname &&
-    samePlacement(a.petPlacement, b.petPlacement)
+    a.treats === b.treats
   )
 }
 
@@ -198,11 +162,7 @@ export class PreferencesStore {
     return next.treats
   }
 
-  resetPlacement(): PluginPreferences {
-    return this.update({ petPlacement: { ...DEFAULT_PET_PLACEMENT } })
-  }
-
-  subscribe = (listener: PrefListener): () => void => {
+  subscribe = (listener: PrefListener): (() => void) => {
     this.listeners.add(listener)
     return () => {
       this.listeners.delete(listener)

@@ -5,7 +5,6 @@ import { CELEBRATION_DURATION_MS, EXIT_FADE_DURATION_MS, MAX_VISIBLE_MINIPETS } 
 import {
   buildSubagentChatUri,
   SubagentSquadManager,
-  variantForId,
 } from '../src/client/pet/subagent-squad'
 import type {
   SessionListState,
@@ -37,13 +36,12 @@ function makeInput(id: string, overrides: Partial<SubagentPetInput> = {}): Subag
     mode: 'continuable',
     status: 'running',
     taskSubject: null,
-    speciesVariant: variantForId(id),
     ...overrides,
   }
 }
 
 describe('Subagent 编队状态机（SubagentSquadManager）', () => {
-  it('任意子代理出现即生成子宠物；Team 模式下保留任务标题', () => {
+  it('任意子代理出现即生成子宠物；Team 模式透传且保留任务标题', () => {
     vi.useFakeTimers()
     const manager = new SubagentSquadManager()
     const snap1 = manager.sync([makeInput('a'), makeInput('b')], { teamEnabled: false })
@@ -52,8 +50,6 @@ describe('Subagent 编队状态机（SubagentSquadManager）', () => {
     expect(snap1.overflowCount).toBe(0)
     expect(snap1.teamEnabled).toBe(false)
     expect(snap1.entries[0]!.phase).toBe('active')
-    expect(snap1.entries[0]!.roleBadge).toBeTruthy()
-    expect(snap1.entries[0]!.roleColor).toMatch(/^#/)
 
     const snap2 = manager.sync(
       [
@@ -253,7 +249,7 @@ function setupSquadUi(options: SquadUiOptions = {}) {
     },
   })
   const Overlay = harness.component('shell.overlay', 'neon-glass-pet.overlay')
-  render(<Overlay {...standardProps()} />)
+  const utils = render(<Overlay {...standardProps()} />)
   const completeChild = (childId: string): void => {
     act(() => {
       const snap = listState.getSnapshot()
@@ -270,43 +266,51 @@ function setupSquadUi(options: SquadUiOptions = {}) {
       })
     })
   }
-  return { ...harness, listState, openResource, open, completeChild, parentId }
+  return { ...harness, listState, openResource, open, completeChild, parentId, utils }
 }
 
-describe('Subagent 子宠物编队 UI（队长皇冠 / 任务气泡 / 3s 淡出 / +N 名单 / 侧栏跳转）', () => {
-  it('普通模式与 Team 模式：Team 开启时主宠物戴队长皇冠，子宠物气泡显示 @name 与任务标题', () => {
-    const team = setupSquadUi({ teamEnabled: true })
+describe('Subagent 子宠物编队 UI（同款子宠 / 有子宠即戴皇冠 / 3s 淡出 / +N 名单 / 侧栏跳转 / 拖拽子宠）', () => {
+  it('有子宠物在场时主宠戴皇冠（与团队协作开关无关）；子宠与主宠同款 36px、同物种、无任何气泡/道具', () => {
+    const plain = setupSquadUi({ teamEnabled: false })
     const pet = screen.getByTestId('ngp-main-pet')
     expect(pet.dataset.teamCrown).toBe('true')
     expect(pet.querySelector('rect[fill="#facc15"]')).not.toBeNull()
     const minis = screen.getAllByTestId('ngp-mini-pet')
     expect(minis).toHaveLength(4)
-    const bubble1 = screen.getAllByTestId('ngp-mini-bubble').find(el => el.dataset.childId === 'child-1')
-    expect(bubble1?.textContent).toContain('@agent-child-1')
-    expect(bubble1?.textContent).toContain('搭建骨架')
-    const bubble2 = screen.getAllByTestId('ngp-mini-bubble').find(el => el.dataset.childId === 'child-2')
-    expect(bubble2?.textContent).toContain('@agent-child-2')
-    expect(bubble2?.textContent).toContain('编写测试')
-    // 分工色环通过 --ngp-role-color 生效
-    expect(minis[0]!.style.getPropertyValue('--ngp-role-color')).toMatch(/^#/)
+    for (const mini of minis) {
+      expect(mini.style.width).toBe('36px')
+      expect(mini.style.height).toBe('36px')
+      // 与主宠同物种（蓝鲸）同款像素与配色
+      expect(mini.querySelector('rect[fill="#4d6bfe"]')).not.toBeNull()
+      expect(mini.style.getPropertyValue('--ngp-role-color')).toBe('')
+      expect(mini.dataset.role).toBeUndefined()
+      expect(mini.querySelector('.ngp-mini-prop')).toBeNull()
+    }
+    expect(screen.queryAllByTestId('ngp-mini-bubble')).toHaveLength(0)
+    expect(document.querySelectorAll('.ngp-mini-bubble, .ngp-mini-prop')).toHaveLength(0)
+    plain.utils.unmount()
+    plain.ctx.dispose()
+
+    // 团队协作开启：主宠依然戴皇冠，子宠外观不变、仍无气泡
+    const team = setupSquadUi({ teamEnabled: true })
+    const teamPet = screen.getByTestId('ngp-main-pet')
+    expect(teamPet.dataset.teamCrown).toBe('true')
+    expect(teamPet.querySelector('rect[fill="#facc15"]')).not.toBeNull()
+    expect(teamPet.querySelector('rect[fill="#7dd3fc"]')).not.toBeNull() // 鲸鱼喷水，不再是耳机图案
+    expect(screen.getAllByTestId('ngp-mini-pet')).toHaveLength(4)
+    expect(screen.queryAllByTestId('ngp-mini-bubble')).toHaveLength(0)
+    team.utils.unmount()
     team.ctx.dispose()
   })
 
-  it('Team 关闭：主宠物无队长皇冠，子宠物气泡只显示 @name', () => {
-    const plain = setupSquadUi({ teamEnabled: false })
-    expect(screen.getByTestId('ngp-main-pet').dataset.teamCrown).toBe('false')
-    expect(screen.getByTestId('ngp-main-pet').querySelector('rect[fill="#facc15"]')).toBeNull()
-    const bubble1 = screen.getAllByTestId('ngp-mini-bubble').find(el => el.dataset.childId === 'child-1')
-    expect(bubble1?.textContent).toContain('@agent-child-1')
-    expect(bubble1?.textContent).not.toContain('搭建骨架')
-    plain.ctx.dispose()
-  })
-
-  it('6 个子代理时渲染 4 只子宠物 + "+2 小队"；点击徽章展开完整名单并可跳转', () => {
+  it('6 个子代理时渲染 4 只子宠 + "+2 小队"（位于子宠左侧）；点击徽章展开完整名单并可跳转', () => {
     const h = setupSquadUi()
-    expect(screen.getAllByTestId('ngp-mini-pet')).toHaveLength(4)
+    const minis = screen.getAllByTestId('ngp-mini-pet')
+    expect(minis).toHaveLength(4)
     const badge = screen.getByTestId('ngp-overflow-badge')
     expect(badge.textContent).toBe('+2 小队')
+    expect(badge.style.height === '' || badge.style.height === '20px' || window.getComputedStyle(badge).height === '20px').toBe(true)
+    expect(parseInt(badge.style.left, 10)).toBeLessThan(parseInt(minis[3]!.style.left, 10))
     fireEvent.click(badge)
     const list = screen.getByTestId('ngp-overflow-list')
     // 浮层 Portal 到 document.body
@@ -389,7 +393,7 @@ describe('Subagent 子宠物编队 UI（队长皇冠 / 任务气泡 / 3s 淡出 
     h.ctx.dispose()
   })
 
-  it('P1-2：初始加载时已是 done 的历史子代理不生成入场子宠物', () => {
+  it('P1-2：初始加载时已是 done 的历史子代理不生成入场子宠物；全部子代理结束后主宠不再戴皇冠', () => {
     const h = setupSquadUi({
       teamEnabled: true,
       childIds: ['hist-1', 'child-2'],
@@ -404,18 +408,26 @@ describe('Subagent 子宠物编队 UI（队长皇冠 / 任务气泡 / 3s 淡出 
     h.completeChild('hist-1')
     expect(screen.getAllByTestId('ngp-mini-pet')).toHaveLength(1)
     expect(screen.queryAllByTestId('ngp-mini-pet').find(el => el.dataset.childId === 'hist-1')).toBeUndefined()
+
+    // child-2 完成后 3s 移除 → 无子宠物在场 → 皇冠摘下
+    h.completeChild('child-2')
+    advance(3000)
+    expect(screen.queryAllByTestId('ngp-mini-pet')).toHaveLength(0)
+    expect(screen.getByTestId('ngp-main-pet').dataset.teamCrown).toBe('false')
+    expect(screen.getByTestId('ngp-main-pet').querySelector('rect[fill="#facc15"]')).toBeNull()
     h.ctx.dispose()
   })
 
-  it('主宠物位于视口右侧时子宠物编队向左展开', () => {
+  it('子宠物与徽章始终从主宠向左排开（不再按视口位置翻转）', () => {
     const h = setupSquadUi({ teamEnabled: false })
-    act(() => {
-      h.runtime.preferences.update({ petPlacement: { mode: 'floating', viewportXRatio: 0.85, viewportYRatio: 0.3 } })
-    })
     expect(screen.getByTestId('ngp-stage').dataset.side).toBe('left')
     const petLeft = parseInt(screen.getByTestId('ngp-main-pet').style.left, 10)
-    for (const mini of screen.getAllByTestId('ngp-mini-pet')) {
+    // COMPOSER.right(800) - 12 - 36 = 752
+    expect(petLeft).toBe(752)
+    const minis = screen.getAllByTestId('ngp-mini-pet')
+    for (const mini of minis) {
       expect(parseInt(mini.style.left, 10)).toBeLessThan(petLeft)
+      expect(mini.style.top).toBe(screen.getByTestId('ngp-main-pet').style.top)
     }
     h.ctx.dispose()
   })

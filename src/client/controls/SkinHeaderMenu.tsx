@@ -5,7 +5,6 @@ import {
   PET_SPECIES_OPTIONS,
 } from '../../shared/constants'
 import type { GlassMaterial, PetSpecies, SlotComponentProps } from '../../shared/types'
-import { getAffinityTitle } from '../pet/buddy-interactions'
 import { useBodyPortal } from '../runtime/portal'
 import type { PluginRuntime } from '../runtime/runtime'
 import {
@@ -23,7 +22,7 @@ const MENU_ESTIMATED_HEIGHT = 430
 
 /**
  * 顶栏快捷外观菜单（挂 `conversation.session.header.utilities`，id `neon-glass-pet.header`，order 110）。
- * 提供材质三档、霓虹开关、极光底景、物种切换、Shiny、气泡静音、归位与隐藏/召唤。
+ * 提供材质三档、霓虹开关、极光底景、物种切换、Shiny 与隐藏/召唤（已移除归位与气泡静音）。
  */
 export function SkinHeaderMenu(props: SkinHeaderMenuProps): React.ReactElement {
   const { runtime } = props
@@ -185,34 +184,10 @@ export function SkinHeaderMenu(props: SkinHeaderMenuProps): React.ReactElement {
           >
             {prefs.shiny ? '✨ Shiny 已开' : '✨ Shiny 异色'}
           </button>
-          <button
-            type="button"
-            className="ngp-seg-btn"
-            data-testid="ngp-toggle-mute"
-            aria-pressed={prefs.muteBubbles}
-            onClick={() => runtime.preferences.update({ muteBubbles: !prefs.muteBubbles })}
-          >
-            {prefs.muteBubbles ? '🔇 气泡已静音' : '🔊 气泡静音'}
-          </button>
-        </div>
-        <div style={{ fontSize: 10.5, opacity: 0.72, padding: '4px 2px 0' }}>
-          {getAffinityTitle(prefs.affinity)} · 好感 {prefs.affinity} · 小鱼干 {prefs.treats}
         </div>
       </div>
 
       <div className="ngp-menu-section">
-        <button
-          type="button"
-          className="ngp-menu-action"
-          data-testid="ngp-reset-placement"
-          onClick={() => {
-            runtime.resetPlacement()
-            setOpen(false)
-          }}
-        >
-          <span>归位到对话框</span>
-          <span aria-hidden="true">⌂</span>
-        </button>
         <button
           type="button"
           className="ngp-menu-action"

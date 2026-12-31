@@ -207,7 +207,7 @@ describe('磨砂玻璃材质（glass）', () => {
 })
 
 describe('流动霓虹灯条（neon）', () => {
-  it('5 档推理等级对应精确的颜色、流速（7.5 / 4.8 / 3.0 / 1.6 / 0.85）与 2.2x 待机周期', () => {
+  it('档位颜色/流速（7.5 / 4.8 / 3.0 / 1.6 / 0.85）与 2.2x 待机周期；low/high/max 映射正确，off 不再映射到 minimal', () => {
     const expected: Array<[keyof typeof NEON_TIER_VISUALS, number]> = [
       ['minimal', 7.5],
       ['low', 4.8],
@@ -234,14 +234,26 @@ describe('流动霓虹灯条（neon）', () => {
     expect(NEON_TIER_VISUALS.medium.colors[0]).toBe('#3b82f6')
     expect(NEON_TIER_VISUALS.high.colors[0]).toBe('#a855f7')
     expect(NEON_TIER_VISUALS.max.colors[0]).toBe('#f59e0b')
+    expect(tierForEffort('low')).toBe('low')
     expect(tierForEffort('high')).toBe('high')
-    expect(tierForEffort('off')).toBe('minimal')
+    expect(tierForEffort('max')).toBe('max')
+    expect(tierForEffort('off')).toBe('off')
+    expect(tierForEffort('none')).toBe('off')
+    expect(tierForEffort('disabled')).toBe('off')
+    expect(tierForEffort('关闭')).toBe('off')
+    expect(tierForEffort('off')).not.toBe('minimal')
+    expect(tierForEffort('minimal')).toBe('minimal')
     expect(tierForEffort('xhigh')).toBe('max')
     expect(tierForEffort('unknown-id', ['low', 'medium', 'high'])).toBe('medium')
     expect(tierForEffort('custom-lite', ['custom-lite', 'custom-ultra'])).toBe('minimal')
+
+    // 焦散扫光速度随主环联动（约 0.55×）
+    expect(neonCssVariables('high')['--dsh-neon-sweep-speed']).toBe('0.88s')
+    expect(neonCssVariables('high')['--dsh-neon-idle-sweep-speed']).toBe('1.936s')
+    expect(NEON_TIER_VISUALS.off.tier).toBe('off')
   })
 
-  it('样式包含 @property --dsh-neon-angle、conic-gradient 环绕灯条与 done/error 动画', () => {
+  it('Prism 光学风样式：@property 流动环 + conic-gradient + 焦散扫光伪元素 + 棱镜高光点 + bloom + done/error 动画', () => {
     track(createHarness({ services: {} }))
     const css = document.getElementById('dsh-ngp-style-neon')?.textContent ?? ''
     expect(css).toContain('@property --dsh-neon-angle')
@@ -252,6 +264,16 @@ describe('流动霓虹灯条（neon）', () => {
     expect(css).toContain('dsh-ngp-neon-error-pulse')
     expect(css).toContain('opacity: 0.42')
     expect(css).toContain('prefers-reduced-motion: reduce')
+    // Prism 光学风特征：2px 折光环 + 四角棱镜高光点 + 焦散扫光伪元素 + 双层 bloom
+    expect(css).toContain('.ngp-neon-frame::before')
+    expect(css).toContain('radial-gradient(circle at 14px 14px')
+    expect(css).toContain('mix-blend-mode: screen')
+    expect(css).toContain('--dsh-neon-sweep-speed')
+    expect(css).toContain('drop-shadow(0 0 calc(16px * var(--dsh-neon-glow, 0.8))')
+    expect(css).toMatch(/\.ngp-neon-frame::before\s*\{[^}]*rgba\(255, 255, 255, 0\.92\)/)
+    // 配色只使用档位变量 + 白色高光，不写死紫罗兰固定色
+    expect(css).not.toContain('#8b5cf6')
+    expect(css).not.toContain('#c084fc')
   })
 
   it('空闲/运行/完成/报错阶段与档位变量实时切换，霓虹开关可关闭', () => {
@@ -291,6 +313,7 @@ describe('流动霓虹灯条（neon）', () => {
     expect(root.getAttribute('data-ngp-neon-tier')).toBe('minimal')
     expect(root.style.getPropertyValue('--dsh-neon-opacity')).toBe('0.42')
     expect(root.style.getPropertyValue('--dsh-neon-speed')).toBe('7.5s')
+    expect(root.style.getPropertyValue('--dsh-neon-sweep-speed')).toBe('4.125s')
 
     // 拖拽预览档位：立即变色变速（无需 RPC）
     harness.runtime.setEffortPreview('high')
@@ -298,6 +321,8 @@ describe('流动霓虹灯条（neon）', () => {
     expect(root.style.getPropertyValue('--dsh-neon-color-1')).toBe('#a855f7')
     expect(root.style.getPropertyValue('--dsh-neon-speed')).toBe('1.6s')
     expect(root.style.getPropertyValue('--dsh-neon-idle-speed')).toBe('3.52s')
+    expect(root.style.getPropertyValue('--dsh-neon-sweep-speed')).toBe('0.88s')
+    expect(root.style.getPropertyValue('--dsh-neon-idle-sweep-speed')).toBe('1.936s')
     harness.runtime.setEffortPreview('max')
     expect(root.getAttribute('data-ngp-neon-tier')).toBe('max')
     expect(root.style.getPropertyValue('--dsh-neon-speed')).toBe('0.85s')

@@ -87,7 +87,7 @@
     margin-bottom: 7px;
     text-transform: uppercase;
   }
-  .btn-row { display: flex; flex-wrap: wrap; gap: 5px; }
+  .btn-row, .demo-btn-row { display: flex; flex-wrap: wrap; gap: 5px; }
   .demo-btn {
     height: 27px;
     padding: 0 9px;
@@ -312,8 +312,6 @@
       <div class="btn-row">
         <button type="button" class="demo-btn" id="demo-theme-toggle">切换明暗：浅色</button>
         <button type="button" class="demo-btn" id="demo-hero-toggle">Hero 新会话页</button>
-        <button type="button" class="demo-btn" id="demo-model-reasoner" aria-pressed="true">Reasoner</button>
-        <button type="button" class="demo-btn" id="demo-model-chat" aria-pressed="false">Chat（无推理）</button>
       </div>
       <div class="btn-row" style="margin-top:6px">
         <button type="button" class="demo-btn" data-material="matte" aria-pressed="true">磨砂</button>
@@ -323,6 +321,19 @@
         <button type="button" class="demo-btn" id="demo-aurora-toggle" aria-pressed="true">极光：开</button>
       </div>
       <div class="demo-status" id="demo-plugin-status">正在挂载插件…</div>
+    </div>
+
+    <div class="panel-group">
+      <div class="panel-title">模型与推理（Prism 滑块 + 模型按钮）</div>
+      <div class="btn-row">
+        <button type="button" class="demo-btn" id="demo-model-flash" aria-pressed="true">DeepSeek-V4.1-Flash</button>
+        <button type="button" class="demo-btn" id="demo-model-chat" aria-pressed="false">DeepSeek Chat（Standard）</button>
+        <button type="button" class="demo-btn" id="demo-model-claude" aria-pressed="false">Claude Sonnet</button>
+      </div>
+      <div class="btn-row" style="margin-top:6px">
+        <button type="button" class="demo-btn" id="demo-fail-next" aria-pressed="false">模拟下一次提交失败</button>
+      </div>
+      <div class="demo-mini-note">档位 low/high/max（已过滤 off，薄荷青 / 紫洋红 / 炽金虹彩）；拖动实时吸附并更新霓虹（0 RPC），松手提交一次；也可直接点输入框里的模型按钮切换模型（失败回滚并可在控件旁重试）。</div>
     </div>
 
     <div class="panel-group">
@@ -337,7 +348,19 @@
         <button type="button" class="demo-btn" data-sim="pat">Pat 抚摸</button>
       </div>
       <div class="demo-mini-note" id="demo-state-readout">状态：idle</div>
-      <div class="demo-mini-note">拖拽：按住像素宠物移动 ≥5px 进入悬空扑腾；松手靠近输入框上沿 28px 内磁吸落座。</div>
+      <div class="btn-row" style="margin-top:6px">
+        <button type="button" class="demo-btn" id="demo-feed-btn">右键投喂（小鱼干）</button>
+      </div>
+      <div class="demo-mini-note">主宠与子宠统一 36×36px；状态气泡仅三种：思考中… / 执行命令中… / 收工！</div>
+    </div>
+
+    <div class="panel-group">
+      <div class="panel-title">拖拽回位演示</div>
+      <div class="btn-row">
+        <button type="button" class="demo-btn" id="demo-drag-above">在上边松手（重力落下）</button>
+        <button type="button" class="demo-btn" id="demo-drag-below">在下边松手（扇鳍飞上去）</button>
+      </div>
+      <div class="demo-mini-note">按住宠物移动 ≥5px 进入挣扎拖动（无距离限制、无虚影、无变形）；松手后与停靠槽位中心比较：上方 → 加速落下，下方或同高 → 沿上升曲线飞回。子宠物同样可拖，回到自己的槽位。</div>
     </div>
 
     <div class="panel-group">
@@ -349,13 +372,14 @@
         <button type="button" class="demo-btn" id="demo-complete-subagent">完成一个</button>
         <button type="button" class="demo-btn danger" id="demo-clear-subagents">清空</button>
       </div>
-      <div class="demo-mini-note" id="demo-subagent-readout">子代理：0（同屏最多 4 只 + N 小队徽章）</div>
+      <div class="demo-mini-note" id="demo-subagent-readout">子宠物：0（只要有子宠物，主宠就戴皇冠；同款 36px；同屏最多 4 只 + N 小队徽章）</div>
+      <div class="demo-mini-note">Mock 含 <code>remote:agentTeams</code> 命名空间语义：未 inject 访问 <code>remote.agentTeams</code> 会抛 <code>cannot get property "remote:agentTeams" without inject</code>；插件通过 <code>ctx.inject(['remote','remote:agentTeams'])</code> 正确绑定。点「发送」后（lastUsed 非空）再关闭团队会弹出不透明确认框。</div>
     </div>
 
     <div class="panel-group">
       <div class="panel-title">RPC 调用日志</div>
       <div id="demo-rpc-log">暂无调用</div>
-      <div class="demo-mini-note">拖动推理滑块时只更新霓虹预览（0 次 RPC）；松手才提交一次。</div>
+      <div class="demo-mini-note">拖动推理滑块只更新霓虹预览（0 次 RPC）；松手/键盘确认才提交一次；模型切换 / 团队切换各提交一次。</div>
     </div>
 
     <div class="panel-group">
@@ -372,11 +396,11 @@
       <div class="panel-title">验收操作提示</div>
       <ul class="demo-hint">
         <li>建议通过本地静态服务器打开（如 <code>python -m http.server 8080</code> 后访问 <code>http://localhost:8080/demo/index.html</code>）；严格 Chromium 的 <code>file://</code> 可能拦截 <code>../lib/client.js</code>。</li>
-        <li>悬停或右键像素宠物 → Buddy Card（5 维属性 / 昵称 / 换宠 / Shiny / 投喂 / 静音 / 归位 / 隐藏；Esc、卡片外点击或 × 关闭）。</li>
-        <li>点击宠物 → 抚摸（爱心粒子 + 好感 +1，3 秒冷却）；投喂消耗小鱼干 +5 好感。</li>
-        <li>顶栏「🐳 外观」→ 材质、霓虹、物种、Shiny、气泡静音、归位、隐藏/召唤。</li>
-        <li>拖动输入框左侧推理滑块 → 霓虹实时变色变速；松手提交一次。</li>
-        <li>点击「团队协作」胶囊 → 开启一键直开；关闭时（发送过消息后）需二次确认。</li>
+        <li>左键点击宠物 → 抚摸（像素爱心粒子，好感内部计数）；右键点击宠物 → 投喂小鱼干（消耗 1 条，每轮完成 +1，库存 0 时抖动提示）。</li>
+        <li>拖动主宠 / 子宠 → 挣扎帧跟随，松手按上下方向落回固定停靠点（输入框上沿右端）；不再有自由悬浮 / 归位按钮 / 属性卡 / 气泡静音。</li>
+        <li>拖动推理滑块（low / high / max）→ 霓虹实时变色变速；松手提交一次；点模型按钮打开菜单切换模型，失败会在控件旁提示并可重试。</li>
+        <li>输入框霓虹灯条：Prism 光学风（2px 折光环 + 四角棱镜高光点 + 白色焦散扫光 + 双层 bloom）。</li>
+        <li>点击「团队协作」胶囊 → 开启一键直开；关闭时（发送过消息后）需二次确认（不透明实色卡片 + 深色蒙层）。</li>
         <li>点击子宠物或「+N 小队」名单项 → 右侧栏显示 <code>dsh-resource://subagentchat/...</code>。</li>
       </ul>
     </div>
@@ -412,7 +436,7 @@
         <div class="demo-composer-row">
           <div id="slot-input-left" class="slot-input-left"></div>
           <div class="demo-composer-right">
-            <span class="demo-model-label" id="demo-model-label">DeepSeek Reasoner</span>
+            <span class="demo-model-label" id="demo-model-label">DeepSeek-V4.1-Flash</span>
             <button type="button" class="demo-send-btn" id="demo-send-btn">发送</button>
           </div>
         </div>
@@ -552,31 +576,60 @@
     chatStore.set(buildChatSnapshot(signal || ''));
   }
 
-  var MODEL_GROUPS = [{
-    id: 'deepseek',
-    name: 'DeepSeek',
-    models: [
-      {
-        id: 'deepseek-reasoner',
-        name: 'DeepSeek Reasoner',
-        reasoning: {
-          defaultEffort: 'medium',
-          efforts: [
-            { id: 'minimal', name: '极简' },
-            { id: 'low', name: '轻量' },
-            { id: 'medium', name: '均衡' },
-            { id: 'high', name: '深度' },
-            { id: 'max', name: '极限' },
-          ],
+  var MODEL_GROUPS = [
+    {
+      id: 'deepseek-account',
+      name: 'DeepSeek',
+      models: [
+        {
+          id: 'deepseek-v4.1-flash',
+          name: 'DeepSeek-V4.1-Flash',
+          reasoning: {
+            defaultEffort: 'high',
+            efforts: [
+              { id: 'off', name: 'Off' },
+              { id: 'low', name: 'Low' },
+              { id: 'high', name: 'High' },
+              { id: 'max', name: 'Max' },
+            ],
+          },
         },
-      },
-      { id: 'deepseek-chat', name: 'DeepSeek Chat' },
-    ],
-  }];
-  var modelSelection = { provider: 'deepseek', model: 'deepseek-reasoner', reasoningEffort: 'medium' };
+        { id: 'deepseek-chat', name: 'DeepSeek Chat' },
+      ],
+    },
+    {
+      id: 'anthropic',
+      name: 'Anthropic',
+      models: [
+        {
+          id: 'claude-sonnet',
+          name: 'Claude Sonnet',
+          reasoning: {
+            defaultEffort: 'high',
+            efforts: [
+              { id: 'low', name: 'Low' },
+              { id: 'high', name: 'High' },
+              { id: 'max', name: 'Max' },
+            ],
+          },
+        },
+      ],
+    },
+  ];
+  function findModel(provider, modelId) {
+    for (var i = 0; i < MODEL_GROUPS.length; i += 1) {
+      if (MODEL_GROUPS[i].id !== provider) continue;
+      for (var j = 0; j < MODEL_GROUPS[i].models.length; j += 1) {
+        if (MODEL_GROUPS[i].models[j].id === modelId) return MODEL_GROUPS[i].models[j];
+      }
+    }
+    return null;
+  }
+  var DEFAULT_SELECTION = { provider: 'deepseek-account', model: 'deepseek-v4.1-flash', reasoningEffort: 'high' };
+  var modelSelection = Object.assign({}, DEFAULT_SELECTION);
   var lastUsedModel = null;
   var directoryStore = createStore({
-    current: { provider: 'deepseek', model: 'deepseek-reasoner', reasoningEffort: 'medium' },
+    current: Object.assign({}, DEFAULT_SELECTION),
     groups: MODEL_GROUPS,
     status: 'ready',
     failures: [],
@@ -646,9 +699,9 @@
     refreshList();
   }
 
-  function applyModelSelection(selection) {
+  function applyModelSelection(selection, markUsed) {
     modelSelection = Object.assign({}, selection);
-    lastUsedModel = Object.assign({}, selection);
+    if (markUsed !== false) lastUsedModel = Object.assign({}, selection);
     directoryStore.set(Object.assign({}, directoryStore.getSnapshot(), { current: Object.assign({}, selection) }));
     refreshList();
     syncModelUi();
@@ -700,27 +753,32 @@
   // Mock DSH 服务
   // ---------------------------------------------------------------------------
   var remoteEvents = new Map();
-  var remote = {
-    session: {
-      selectModel: async function (request) {
-        logRpc('remote.session.selectModel', request);
-        applyModelSelection({ provider: request.provider, model: request.model, reasoningEffort: request.reasoningEffort });
-        return { ok: true, value: { selected: request } };
-      },
-    },
-    subagents: {
-      selectModelByUser: async function (request) {
-        logRpc('remote.subagents.selectModelByUser', request);
-        return { ok: true, value: { selected: request } };
-      },
-    },
-    agentTeams: {
-      setEnabled: async function (sessionId, enabled) {
-        logRpc('remote.agentTeams.setEnabled', { sessionId: sessionId, enabled: enabled });
-        setTeamEnabledLocal(enabled);
-        return { ok: true, value: undefined };
-      },
-    },
+  function emitRemote(event) {
+    var args = Array.prototype.slice.call(arguments, 1);
+    (remoteEvents.get(event) || new Set()).forEach(function (listener) {
+      try { listener.apply(null, args); } catch (error) { console.error(error); }
+    });
+  }
+
+  // 模拟“下一次提交失败”开关：验证控件旁内联错误 + 回滚 + 重试
+  var failNext = false;
+  function maybeFail(label) {
+    if (!failNext) return null;
+    failNext = false;
+    syncFailUi();
+    logRpc('mock.failNext', { label: label });
+    return { ok: false, error: { code: 'mock/error', message: '模拟失败（可重试）' } };
+  }
+  function syncFailUi() {
+    var btn = $('demo-fail-next');
+    if (!btn) return;
+    btn.setAttribute('aria-pressed', failNext ? 'true' : 'false');
+    btn.textContent = failNext ? '下一次提交将失败（已武装）' : '模拟下一次提交失败';
+  }
+
+  // 真实 Cordis 语义：remote 服务上的 namespace 属性（remote.agentTeams 等）是关联属性，
+  // 只有在 inject 声明了 remote:<namespace> 的 fiber/scope 上才能解析；未 inject 直接访问会抛错。
+  var remoteService = {
     $on: function (event, listener) {
       var set = remoteEvents.get(event);
       if (!set) { set = new Set(); remoteEvents.set(event, set); }
@@ -728,12 +786,42 @@
       return function () { set.delete(listener); };
     },
   };
-  function emitRemote(event) {
-    var args = Array.prototype.slice.call(arguments, 1);
-    (remoteEvents.get(event) || new Set()).forEach(function (listener) {
-      try { listener.apply(null, args); } catch (error) { console.error(error); }
+  ['agentTeams', 'session', 'subagents'].forEach(function (ns) {
+    Object.defineProperty(remoteService, ns, {
+      configurable: true,
+      enumerable: true,
+      get: function () {
+        throw new Error('cannot get property "remote:' + ns + '" without inject');
+      },
     });
-  }
+  });
+
+  var agentTeamsNamespace = {
+    setEnabled: async function (sessionId, enabled) {
+      logRpc('remote:agentTeams.setEnabled', { sessionId: sessionId, enabled: enabled });
+      var failed = maybeFail('agentTeams.setEnabled');
+      if (failed) return failed;
+      setTeamEnabledLocal(enabled);
+      return { ok: true, value: undefined };
+    },
+  };
+  var sessionNamespace = {
+    selectModel: async function (request) {
+      logRpc('remote:session.selectModel', request);
+      var failed = maybeFail('session.selectModel');
+      if (failed) return failed;
+      applyModelSelection({ provider: request.provider, model: request.model, reasoningEffort: request.reasoningEffort }, true);
+      return { ok: true, value: { selected: request } };
+    },
+  };
+  var subagentsNamespace = {
+    selectModelByUser: async function (request) {
+      logRpc('remote:subagents.selectModelByUser', request);
+      var failed = maybeFail('subagents.selectModelByUser');
+      if (failed) return failed;
+      return { ok: true, value: { selected: request } };
+    },
+  };
 
   var modelDirectories = {
     directoryFor: function (sessionId) {
@@ -743,7 +831,9 @@
         load: async function () { return directoryStore.getSnapshot(); },
         select: async function (selection) {
           logRpc('directory.select', selection);
-          applyModelSelection(selection);
+          var failed = maybeFail('directory.select');
+          if (failed) return failed;
+          applyModelSelection(selection, true);
           return { ok: true, value: undefined };
         },
       };
@@ -863,11 +953,15 @@
   function createDemoContext() {
     var listeners = new Map();
     var cleanups = [];
+    var injectEntries = [];
     var services = {
       theme: themeService,
       sessions: sessionsService,
       modelDirectories: modelDirectories,
-      remote: remote,
+      remote: remoteService,
+      'remote:agentTeams': agentTeamsNamespace,
+      'remote:session': sessionNamespace,
+      'remote:subagents': subagentsNamespace,
       sidebarRight: sidebarRight,
       configForms: configForms,
       'uiSession:sessionStatus': statusStore,
@@ -883,11 +977,82 @@
         },
       },
     };
+    function dispatchEvent(event) {
+      var args = Array.prototype.slice.call(arguments, 1);
+      (listeners.get(event) || new Set()).forEach(function (listener) { try { listener.apply(null, args); } catch (error) { console.error(error); } });
+    }
+    // 模拟 Cordis ctx.inject(deps, cb, scope)：依赖全部就绪时执行 cb；
+    // 只有在该 scope 内访问 remote.<ns>（已 inject remote:<ns>）才会解析到命名空间服务。
+    function runInjectEntry(entry) {
+      if (entry.disposed || entry.active) return;
+      if (!entry.names.every(function (name) { return services[name] !== undefined; })) return;
+      entry.active = true;
+      var scope = {
+        get: function (name) { return services[name]; },
+        effect: function (fn) {
+          var cleanup = fn();
+          if (typeof cleanup === 'function') entry.cleanups.push(cleanup);
+          return function () { if (typeof cleanup === 'function') cleanup(); };
+        },
+        on: function (event, listener) {
+          var set = listeners.get(event);
+          if (!set) { set = new Set(); listeners.set(event, set); }
+          set.add(listener);
+          return function () { set.delete(listener); };
+        },
+        slots: ctx.slots,
+      };
+      Object.defineProperty(scope, 'remote', {
+        enumerable: true,
+        get: function () {
+          return new Proxy(remoteService, {
+            get: function (target, prop, receiver) {
+              if (typeof prop === 'string' && entry.names.indexOf('remote:' + prop) >= 0 && services['remote:' + prop] !== undefined) {
+                return services['remote:' + prop];
+              }
+              return Reflect.get(target, prop, receiver);
+            },
+          });
+        },
+      });
+      try {
+        var result = entry.callback(scope);
+        if (typeof result === 'function') entry.cleanups.push(result);
+      } catch (error) {
+        console.error(error);
+      }
+    }
+    function syncInjections() {
+      injectEntries.forEach(function (entry) {
+        if (entry.disposed) return;
+        var ready = entry.names.every(function (name) { return services[name] !== undefined; });
+        if (entry.active && !ready) {
+          entry.active = false;
+          entry.cleanups.splice(0).reverse().forEach(function (fn) { try { fn(); } catch (error) { console.error(error); } });
+        } else if (!entry.active && ready) {
+          runInjectEntry(entry);
+        }
+      });
+    }
     var ctx = {
       effect: function (fn) {
         var cleanup = fn();
         if (typeof cleanup === 'function') cleanups.push(cleanup);
         return function () { if (typeof cleanup === 'function') cleanup(); };
+      },
+      inject: function (deps, callback) {
+        var names = Array.isArray(deps) ? deps.map(String) : Object.keys(deps || {});
+        var entry = { names: names, callback: callback, cleanups: [], active: false, disposed: false };
+        injectEntries.push(entry);
+        runInjectEntry(entry);
+        var dispose = function () {
+          if (entry.disposed) return;
+          entry.disposed = true;
+          entry.active = false;
+          entry.cleanups.splice(0).reverse().forEach(function (fn) { try { fn(); } catch (error) { console.error(error); } });
+          injectEntries = injectEntries.filter(function (item) { return item !== entry; });
+        };
+        return { dispose: dispose };
       },
       on: function (event, listener) {
         var set = listeners.get(event);
@@ -929,6 +1094,12 @@
           try { cleanups[i](); } catch (error) { console.error(error); }
         }
         cleanups.length = 0;
+        injectEntries.slice().forEach(function (entry) {
+          entry.disposed = true;
+          entry.active = false;
+          entry.cleanups.splice(0).reverse().forEach(function (fn) { try { fn(); } catch (error) { console.error(error); } });
+        });
+        injectEntries = [];
         listeners.clear();
         document.querySelectorAll('.slot-entry').forEach(function (el) { el.remove(); });
       },
@@ -986,32 +1157,36 @@
   }
 
   function syncModelUi() {
-    var name = modelSelection.model === 'deepseek-chat' ? 'DeepSeek Chat（Standard）' : 'DeepSeek Reasoner';
-    $('demo-model-label').textContent = name;
-    $('demo-model-reasoner').setAttribute('aria-pressed', modelSelection.model === 'deepseek-reasoner' ? 'true' : 'false');
+    var model = findModel(modelSelection.provider, modelSelection.model);
+    var name = model ? model.name : modelSelection.model;
+    var effort = model && model.reasoning ? (' · ' + (modelSelection.reasoningEffort || model.reasoning.defaultEffort || 'Standard')) : '';
+    $('demo-model-label').textContent = name + effort;
+    $('demo-model-flash').setAttribute('aria-pressed', modelSelection.model === 'deepseek-v4.1-flash' ? 'true' : 'false');
     $('demo-model-chat').setAttribute('aria-pressed', modelSelection.model === 'deepseek-chat' ? 'true' : 'false');
+    $('demo-model-claude').setAttribute('aria-pressed', modelSelection.model === 'claude-sonnet' ? 'true' : 'false');
   }
 
   function syncTeamUi() {
     var btn = $('demo-team-toggle');
     btn.setAttribute('aria-pressed', teamEnabled ? 'true' : 'false');
-    btn.textContent = teamEnabled ? 'Team：开（主宠戴皇冠）' : 'Team：关';
+    btn.textContent = teamEnabled ? 'Team：开' : 'Team：关';
   }
 
   function syncSubagentUi() {
     var count = children.size;
     var overflow = Math.max(0, count - 4);
-    $('demo-subagent-readout').textContent = '子代理：' + count + (overflow > 0 ? '（+' + overflow + ' 折叠为小队徽章）' : '') + ' · 同屏最多 4 只';
+    $('demo-subagent-readout').textContent = '子宠物：' + count + (overflow > 0 ? '（+' + overflow + ' 折叠为小队徽章）' : '') + ' · 主宠' + (count > 0 ? '戴皇冠' : '无皇冠') + ' · 同屏最多 4 只';
   }
 
   function syncStateUi() {
     if (!runtimeRef) return;
     var visual = runtimeRef.getVisualState();
     var prefs = runtimeRef.preferences.get();
-    $('demo-state-readout').textContent = '状态：' + visual + ' · 材质 ' + prefs.material + ' · 好感 ' + prefs.affinity + ' · 小鱼干 ' + prefs.treats;
+    $('demo-state-readout').textContent = '状态：' + visual + ' · 材质 ' + prefs.material + ' · 小鱼干 ' + prefs.treats;
     document.querySelectorAll('[data-sim]').forEach(function (btn) {
       btn.setAttribute('aria-pressed', btn.dataset.sim === visual ? 'true' : 'false');
     });
+    syncSubagentUi();
   }
 
   function syncAllUi() {
@@ -1061,6 +1236,36 @@
     syncStateUi();
   }
 
+  // 演示按钮：对真实主宠派发 PointerEvent 序列，模拟“在上边/下边松手”的回归动画
+  function simulatePetDrag(where) {
+    var pet = document.querySelector('[data-testid="ngp-main-pet"]');
+    var card = $('demo-composer');
+    if (!pet || !card) return;
+    var pr = pet.getBoundingClientRect();
+    var cr = card.getBoundingClientRect();
+    var sx = pr.left + pr.width / 2;
+    var sy = pr.top + pr.height / 2;
+    var tx = cr.left + cr.width * 0.35;
+    var ty = where === 'above' ? cr.top - 120 : cr.top + cr.height + 90;
+    logRpc('demo.dragReturn', { where: where, targetX: Math.round(tx), targetY: Math.round(ty) });
+    function fire(type, x, y) {
+      pet.dispatchEvent(new PointerEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        clientX: x,
+        clientY: y,
+        pointerId: 7,
+        pointerType: 'mouse',
+        isPrimary: true,
+        button: 0,
+      }));
+    }
+    fire('pointerdown', sx, sy);
+    fire('pointermove', sx + 14, sy + 8);
+    fire('pointermove', tx, ty);
+    fire('pointerup', tx, ty);
+  }
+
   function bindUi() {
     $('demo-theme-toggle').addEventListener('click', function () {
       themeScheme = themeScheme === 'dark' ? 'light' : 'dark';
@@ -1095,18 +1300,34 @@
     document.querySelectorAll('[data-sim]').forEach(function (btn) {
       btn.addEventListener('click', function () { setSimulation(btn.dataset.sim); });
     });
-    $('demo-model-reasoner').addEventListener('click', function () {
-      logRpc('demo.switchModel', { model: 'deepseek-reasoner' });
-      applyModelSelection({ provider: 'deepseek', model: 'deepseek-reasoner', reasoningEffort: 'medium' });
+    $('demo-model-flash').addEventListener('click', function () {
+      logRpc('demo.switchModel', { model: 'deepseek-v4.1-flash' });
+      applyModelSelection({ provider: 'deepseek-account', model: 'deepseek-v4.1-flash', reasoningEffort: 'high' }, true);
     });
     $('demo-model-chat').addEventListener('click', function () {
       logRpc('demo.switchModel', { model: 'deepseek-chat' });
-      applyModelSelection({ provider: 'deepseek', model: 'deepseek-chat' });
+      applyModelSelection({ provider: 'deepseek-account', model: 'deepseek-chat' }, true);
+    });
+    $('demo-model-claude').addEventListener('click', function () {
+      logRpc('demo.switchModel', { model: 'claude-sonnet' });
+      applyModelSelection({ provider: 'anthropic', model: 'claude-sonnet', reasoningEffort: 'high' }, true);
+    });
+    $('demo-fail-next').addEventListener('click', function () {
+      failNext = !failNext;
+      syncFailUi();
+      logRpc('demo.failNext', { armed: failNext });
     });
     $('demo-team-toggle').addEventListener('click', function () {
-      logRpc('demo.toggleTeam', { enabled: !teamEnabled });
-      setTeamEnabledLocal(!teamEnabled);
+      // 走 mock 的 remote:agentTeams 命名空间服务（与插件同一条调用通道）
+      agentTeamsNamespace.setEnabled(SESSION_ID, !teamEnabled);
     });
+    $('demo-feed-btn').addEventListener('click', function () {
+      var pet = document.querySelector('[data-testid="ngp-main-pet"]');
+      if (!pet) return;
+      pet.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    });
+    $('demo-drag-above').addEventListener('click', function () { simulatePetDrag('above'); });
+    $('demo-drag-below').addEventListener('click', function () { simulatePetDrag('below'); });
     $('demo-add-subagent').addEventListener('click', function () { addSubagent(); });
     $('demo-add-six').addEventListener('click', function () { for (var i = 0; i < 6; i += 1) addSubagent(); });
     $('demo-complete-subagent').addEventListener('click', function () {

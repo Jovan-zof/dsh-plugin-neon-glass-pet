@@ -2,56 +2,12 @@ import {
   CELEBRATION_DURATION_MS,
   EXIT_FADE_DURATION_MS,
   MAX_VISIBLE_MINIPETS,
-  SUBAGENT_ROLE_STYLE,
 } from '../../shared/constants'
 import type {
-  PetSpecies,
   SubagentPetEntry,
   SubagentPetInput,
-  SubagentRoleBadge,
 } from '../../shared/types'
-import { hashString } from './buddy-interactions'
 import { Store } from '../runtime/store'
-
-const SPECIES_CYCLE: readonly PetSpecies[] = ['whale', 'cat', 'otter']
-
-/** 为子代理确定性地分配一只迷你子宠物物种。 */
-export function variantForId(id: string): PetSpecies {
-  const index = hashString(id || 'subagent') % SPECIES_CYCLE.length
-  return SPECIES_CYCLE[index] ?? 'whale'
-}
-
-const ROLE_KEYWORDS: ReadonlyArray<{ badge: SubagentRoleBadge; pattern: RegExp }> = [
-  { badge: 'scout', pattern: /scout|explore|search|侦察|探索|搜索/i },
-  { badge: 'builder', pattern: /build|code|dev|implement|构建|开发|实现/i },
-  { badge: 'reviewer', pattern: /review|test|audit|审查|评审|测试/i },
-  { badge: 'researcher', pattern: /research|analy|investigat|调研|分析|研究/i },
-  { badge: 'planner', pattern: /plan|architect|design|规划|计划|设计/i },
-  { badge: 'worker', pattern: /worker|team|协作|执行/i },
-]
-
-/** 根据子代理角色/名称确定分工徽标（确定性）。 */
-export function roleBadgeFor(role: string | null | undefined, name: string | null | undefined, id: string): SubagentRoleBadge {
-  const haystack = `${role ?? ''} ${name ?? ''}`
-  for (const { badge, pattern } of ROLE_KEYWORDS) {
-    if (pattern.test(haystack)) return badge
-  }
-  const order: SubagentRoleBadge[] = ['scout', 'builder', 'reviewer', 'researcher', 'planner', 'worker']
-  return order[hashString(id || 'worker') % order.length] ?? 'worker'
-}
-
-export function roleColorFor(badge: SubagentRoleBadge): string {
-  return SUBAGENT_ROLE_STYLE[badge]?.color ?? '#38bdf8'
-}
-
-export const ROLE_PROP_GLYPH: Record<SubagentRoleBadge, string> = {
-  scout: '🔍',
-  builder: '🔧',
-  reviewer: '🧐',
-  researcher: '🔬',
-  planner: '🗒️',
-  worker: '⚙️',
-}
 
 /** 构建本地子代理会话的侧栏资源地址（与 DSH subagentchat 协议一致）。 */
 export function buildSubagentChatUri(childId: string, parentId: string, mode: string): string {
@@ -64,6 +20,7 @@ export interface SquadSnapshot {
   hidden: SubagentPetEntry[]
   overflowCount: number
   total: number
+  /** 会话的 Agent Team 开关状态（仅作状态透传，不再影响子宠物外观/主宠皇冠）。 */
   teamEnabled: boolean
   /** 溢出的子代理数量（> 0 时显示 `+N 小队` 徽章）。 */
   overflowBadgeText: string
@@ -161,8 +118,6 @@ export class SubagentSquadManager {
     for (const input of inputs) {
       if (!input || typeof input.id !== 'string') continue
       seen.add(input.id)
-      const badge = roleBadgeFor(input.role, input.name, input.id)
-      const roleColor = roleColorFor(badge)
       // 已退场/历史 done 的子代理：仅当重新 running 时才允许再次入场
       if (this.dismissedDoneIds.has(input.id)) {
         if (input.status !== 'running') continue
@@ -178,10 +133,7 @@ export class SubagentSquadManager {
         const attention = input.status === 'error' || input.status === 'attention'
         const created: SubagentPetEntry = {
           ...input,
-          speciesVariant: input.speciesVariant || variantForId(input.id),
           phase: attention ? 'attention' : 'active',
-          roleBadge: badge,
-          roleColor,
           enteredAt: now,
           phaseChangedAt: now,
           celebrating: false,
@@ -191,8 +143,7 @@ export class SubagentSquadManager {
         continue
       }
       // 更新展示字段
-      const nextPhase = existing.phase
-      let phase = nextPhase
+      let phase = existing.phase
       let phaseChangedAt = existing.phaseChangedAt
       let celebrating = existing.celebrating
 
@@ -227,9 +178,7 @@ export class SubagentSquadManager {
         existing.parentId !== input.parentId ||
         existing.phase !== phase ||
         existing.phaseChangedAt !== phaseChangedAt ||
-        existing.celebrating !== celebrating ||
-        existing.roleBadge !== badge ||
-        existing.roleColor !== roleColor
+        existing.celebrating !== celebrating
       ) {
         existing.name = input.name
         existing.label = input.label
@@ -241,8 +190,6 @@ export class SubagentSquadManager {
         existing.phase = phase
         existing.phaseChangedAt = phaseChangedAt
         existing.celebrating = celebrating
-        existing.roleBadge = badge
-        existing.roleColor = roleColor
         changed = true
       }
     }

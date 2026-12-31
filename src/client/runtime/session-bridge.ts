@@ -1,5 +1,6 @@
 import type {
   AgentTeamProjection,
+  AgentTeamsNamespace,
   DshClientContext,
   ModelDirectoryHandle,
   ModelDirectoryState,
@@ -10,6 +11,7 @@ import type {
   ReasoningEffortTier,
   RemoteService,
   SessionListState,
+  SessionRemoteNamespace,
   SessionProjectionMap,
   SessionProjectionSnapshot,
   SessionStatusEntry,
@@ -19,11 +21,11 @@ import type {
   SidebarRightService,
   SubagentCatalogItem,
   SubagentPetInput,
+  SubagentsRemoteNamespace,
   TeamTaskView,
 } from '../../shared/types'
 import { tierForEffort } from '../theme/neon-controller'
-import { variantForId } from '../pet/subagent-squad'
-import { bindOptionalService } from './inject'
+import { bindOptionalService, bindRemoteNamespace } from './inject'
 import { Store } from './store'
 
 /** 推理滑块使用的模型档位视图。 */
@@ -95,6 +97,37 @@ function getService<T>(ctx: DshClientContext, name: string): T | undefined {
     return ctx.get?.<T>(name)
   } catch {
     return undefined
+  }
+}
+
+/** 把命名空间对象的方法包成保留 `this` 的调用闭包（只暴露实际存在的方法）。 */
+function bindNamespaceMethod(
+  namespace: object,
+  method: string,
+): ((...args: unknown[]) => unknown) | null {
+  let available = false
+  try {
+    available = typeof (namespace as Record<string, unknown>)[method] === 'function'
+  } catch {
+    available = false
+  }
+  if (!available) return null
+  return (...args: unknown[]): unknown => {
+    const target = namespace as Record<string, unknown>
+    const fn = target[method]
+    if (typeof fn !== 'function') {
+      throw new Error(`remote namespace method unavailable: ${method}`)
+    }
+    return (fn as (...a: unknown[]) => unknown).apply(target, args)
+  }
+}
+
+/** 安全判断一个可能抛错（未 inject）的属性访问结果是否为函数。 */
+function safeIsFunction(access: () => unknown): boolean {
+  try {
+    return typeof access() === 'function'
+  } catch {
+    return false
   }
 }
 
@@ -254,6 +287,9 @@ export class SessionBridge {
   private modelDirectories: ModelDirectoriesService | undefined
   private remote: RemoteService | undefined
   private statuses: SessionStatusSnapshot | undefined
+  private agentTeamsNamespace: AgentTeamsNamespace | undefined
+  private sessionNamespace: SessionRemoteNamespace | undefined
+  private subagentsNamespace: SubagentsRemoteNamespace | undefined
 
   private explicitActiveId: string | null = null
   private sidebarMountedId: string | undefined
@@ -277,6 +313,7 @@ export class SessionBridge {
     this.bindSessionsService()
     this.bindModelDirectoriesService()
     this.bindRemoteService()
+    this.bindRemoteNamespaces()
     this.bindSidebarRightService()
     this.recompute()
   }
@@ -437,6 +474,62 @@ export class SessionBridge {
     this.cleanups.push(dispose)
   }
 
+  /**
+   * 绑定 `remote:<namespace>` 命名空间服务。
+   * 真实 DSH 访问 `remote.agentTeams` / `remote.session` / `remote.subagents` 需要当前 fiber 显式
+   * inject 对应命名空间；这里通过 `ctx.inject(['remote', 'remote:<ns>'])` 在主插件 fiber 下动态绑定，
+   * 回调里把命名空间对象包成保留 `this` 的调用闭包；服务卸载时清理回退。
+   */
+  private bindRemoteNamespaces(): void {
+    this.cleanups.push(
+      bindRemoteNamespace<AgentTeamsNamespace>(this.ctx, 'remote:agentTeams', (namespace) => {
+        const setEnabled = bindNamespaceMethod(namespace, 'setEnabled')
+        if (!setEnabled) {
+          this.agentTeamsNamespace = undefined
+          return undefined
+        }
+        this.agentTeamsNamespace = {
+          setEnabled: (sessionId, enabled) => setEnabled(sessionId, enabled),
+        }
+        this.recompute()
+        return () => {
+          this.agentTeamsNamespace = undefined
+          this.recompute()
+        }
+      }),
+    )
+    this.cleanups.push(
+      bindRemoteNamespace<SessionRemoteNamespace>(this.ctx, 'remote:session', (namespace) => {
+        const selectModel = bindNamespaceMethod(namespace, 'selectModel')
+        if (!selectModel) {
+          this.sessionNamespace = undefined
+          return undefined
+        }
+        this.sessionNamespace = {
+          selectModel: request => selectModel(request),
+        }
+        return () => {
+          this.sessionNamespace = undefined
+        }
+      }),
+    )
+    this.cleanups.push(
+      bindRemoteNamespace<SubagentsRemoteNamespace>(this.ctx, 'remote:subagents', (namespace) => {
+        const selectModelByUser = bindNamespaceMethod(namespace, 'selectModelByUser')
+        if (!selectModelByUser) {
+          this.subagentsNamespace = undefined
+          return undefined
+        }
+        this.subagentsNamespace = {
+          selectModelByUser: request => selectModelByUser(request),
+        }
+        return () => {
+          this.subagentsNamespace = undefined
+        }
+      }),
+    )
+  }
+
   private bindSidebarRightService(): void {
     const dispose = bindOptionalService<SidebarRightService>(this.ctx, 'sidebarRight', (service) => {
       const offs: Array<() => void> = []
@@ -512,6 +605,21 @@ export class SessionBridge {
 
   getRemoteService(): RemoteService | undefined {
     return this.remote
+  }
+
+  /** 已注入绑定的 `remote:agentTeams` 命名空间调用闭包（保留 `this`）。 */
+  getAgentTeamsNamespace(): AgentTeamsNamespace | undefined {
+    return this.agentTeamsNamespace
+  }
+
+  /** 已注入绑定的 `remote:session` 命名空间调用闭包。 */
+  getSessionNamespace(): SessionRemoteNamespace | undefined {
+    return this.sessionNamespace
+  }
+
+  /** 已注入绑定的 `remote:subagents` 命名空间调用闭包。 */
+  getSubagentsNamespace(): SubagentsRemoteNamespace | undefined {
+    return this.subagentsNamespace
   }
 
   getModelDirectoriesService(): ModelDirectoriesService | undefined {
@@ -714,7 +822,11 @@ export class SessionBridge {
     const rawTeam = proj?.agentTeam as AgentTeamProjection | undefined
     const tasks = Array.isArray(rawTeam?.tasks) ? rawTeam.tasks.filter((task): task is TeamTaskView => !!task && typeof task === 'object') : []
     const enabled = rawTeam?.enabled === true || rawTeam?.mode?.enabled === true
-    const available = rawTeam !== undefined || typeof this.remote?.agentTeams?.setEnabled === 'function'
+    // 注意：真实 DSH 中在未 inject `remote:agentTeams` 的上下文访问 `remote.agentTeams` 会抛错，
+    // 必须经 safeIsFunction 包裹，且优先采信已绑定的命名空间服务。
+    const fallbackAvailable = safeIsFunction(() => this.remote?.agentTeams?.setEnabled)
+    const available =
+      rawTeam !== undefined || this.agentTeamsNamespace !== undefined || fallbackAvailable
     return {
       team: { available, enabled, tasks },
       projection: (proj?.modelSelection as ModelSelectionProjection | undefined) ?? projection,
@@ -768,7 +880,6 @@ export class SessionBridge {
         mode: entry.mode || 'unknown',
         status,
         taskSubject: task ? (task.subject ?? task.title ?? null) : null,
-        speciesVariant: variantForId(childId),
       })
     }
     return result

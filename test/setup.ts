@@ -180,7 +180,7 @@ afterEach(() => {
   document.documentElement.removeAttribute('data-ngp-neon-state')
   document.documentElement.removeAttribute('data-ngp-neon-speed')
   const root = document.documentElement
-  for (const prop of ['--dsh-neon-color-1', '--dsh-neon-color-2', '--dsh-neon-color-3', '--dsh-neon-color-4', '--dsh-neon-speed', '--dsh-neon-idle-speed', '--dsh-neon-glow', '--dsh-neon-opacity']) {
+  for (const prop of ['--dsh-neon-color-1', '--dsh-neon-color-2', '--dsh-neon-color-3', '--dsh-neon-color-4', '--dsh-neon-speed', '--dsh-neon-idle-speed', '--dsh-neon-sweep-speed', '--dsh-neon-idle-sweep-speed', '--dsh-neon-glow', '--dsh-neon-opacity']) {
     root.style.removeProperty(prop)
   }
   MockResizeObserver.instances = []

@@ -173,9 +173,11 @@ export class DynamicMockCtx extends MockCtx {
   }
 
   dispose(): void {
+    // 先执行插件自身 effect cleanup（runtime.dispose → bridge.dispose），再清理注入 scope，
+    // 与真实 Cordis 卸载顺序一致（避免在插件已释放后再次通知订阅者）。
+    super.dispose()
     for (const entry of this.injectEntries) this.disposeEntry(entry)
     this.injectEntries = []
-    super.dispose()
   }
 
   private syncInjections(): void {
@@ -207,6 +209,26 @@ export class DynamicMockCtx extends MockCtx {
         return owner.on(event, listener)
       },
       slots: this.slots,
+    }
+    // 模拟真实 Cordis：注入 scope 上的 `remote.<ns>` 关联属性仅在对应 `remote:<ns>` 服务存在时可解析；
+    // 未 inject 的原始 remote 服务上的同名属性访问会抛错（由测试里的 throwing remote 提供）。
+    const baseRemote = owner.services.get('remote')
+    if (baseRemote && typeof baseRemote === 'object') {
+      const injectedKeys = new Set(entry.names)
+      Object.defineProperty(scope, 'remote', {
+        configurable: true,
+        enumerable: true,
+        get() {
+          return new Proxy(baseRemote as object, {
+            get(target, prop, receiver) {
+              if (typeof prop === 'string' && injectedKeys.has(`remote:${prop}`)) {
+                return owner.services.get(`remote:${prop}`)
+              }
+              return Reflect.get(target, prop, receiver)
+            },
+          })
+        },
+      })
     }
     try {
       const result = entry.callback(scope)
@@ -324,8 +346,8 @@ export function createComposerCard(rect: ComposerRect, sessionId = 's1'): Compos
 
 export async function flush(): Promise<void> {
   await act(async () => {
-    await Promise.resolve()
-    await Promise.resolve()
+    // 多轮微任务冲刷，确保多层 await 链（runtime → 命名空间服务 → 组件状态）在 act 内完成
+    for (let i = 0; i < 8; i += 1) await Promise.resolve()
   })
 }
 
