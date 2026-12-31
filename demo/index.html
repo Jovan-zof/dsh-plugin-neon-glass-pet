@@ -1,0 +1,1130 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Neon Glass Pet · 交互演示台</title>
+<style>
+  :root {
+    --dsw-alias-bg-base: #f4f7fc;
+    --dsw-alias-bg-layer-1: #ffffff;
+    --dsw-alias-bg-layer-2: #f8fafc;
+    --dsw-alias-bg-overlay: #ffffff;
+    --dsw-alias-border-l1: rgba(148, 163, 184, 0.25);
+    --dsw-alias-border-l2: rgba(100, 116, 139, 0.3);
+    --dsw-alias-label-primary: #0f172a;
+    --dsw-alias-label-secondary: #475569;
+    --dsw-alias-interactive-bg-hover: rgba(148, 163, 184, 0.16);
+    --dsw-specific-input-major: #ffffff;
+    --dsw-specific-sidebar-fill: #eef3fa;
+    --dsw-specific-bubble: rgba(59, 130, 246, 0.12);
+    --dsw-specific-menu: #ffffff;
+    --dsh-neon-color-1: #3b82f6;
+    --dsh-neon-color-2: #6366f1;
+    --dsh-neon-color-3: #818cf8;
+    --dsh-neon-color-4: #38bdf8;
+  }
+  html[data-ngp-scheme="dark"] {
+    --dsw-alias-label-primary: #e2e8f0;
+    --dsw-alias-label-secondary: #94a3b8;
+    --dsw-alias-interactive-bg-hover: rgba(148, 163, 184, 0.16);
+    --dsw-specific-bubble: rgba(96, 165, 250, 0.16);
+  }
+  html[data-nemo-theme="dark"] {
+    --dsw-alias-label-primary: #e2e8f0;
+    --dsw-alias-label-secondary: #94a3b8;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0;
+    font-family: var(--dsw-font-family, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif);
+    color: var(--dsw-alias-label-primary, #0f172a);
+    background: var(--dsw-alias-bg-base, #f4f7fc);
+    overflow: hidden;
+    transition: background 260ms ease, color 260ms ease;
+  }
+  button { font-family: inherit; }
+  #demo-root {
+    position: relative;
+    z-index: 2;
+    display: flex;
+    height: 100vh;
+    width: 100vw;
+  }
+  /* ---------- 左侧演示控制台 ---------- */
+  .demo-panel {
+    width: 312px;
+    flex: none;
+    height: 100%;
+    overflow-y: auto;
+    padding: 14px 14px 28px;
+    background: var(--dsw-specific-sidebar-fill, #eef3fa);
+    border-right: 1px solid var(--dsw-alias-border-l2, rgba(100, 116, 139, 0.3));
+    font-size: 12px;
+    line-height: 1.5;
+  }
+  .demo-panel h1 {
+    font-size: 15px;
+    margin: 0 0 2px;
+    letter-spacing: 0.01em;
+  }
+  .demo-panel .subtitle {
+    font-size: 11px;
+    opacity: 0.7;
+    margin-bottom: 12px;
+  }
+  .panel-group {
+    margin-bottom: 12px;
+    padding: 10px;
+    border-radius: 12px;
+    border: 1px solid var(--dsw-alias-border-l1, rgba(148, 163, 184, 0.25));
+    background: color-mix(in srgb, var(--dsw-alias-bg-layer-1, #fff) 55%, transparent);
+  }
+  .panel-title {
+    font-size: 10.5px;
+    font-weight: 800;
+    letter-spacing: 0.04em;
+    opacity: 0.65;
+    margin-bottom: 7px;
+    text-transform: uppercase;
+  }
+  .btn-row { display: flex; flex-wrap: wrap; gap: 5px; }
+  .demo-btn {
+    height: 27px;
+    padding: 0 9px;
+    border-radius: 8px;
+    border: 1px solid var(--dsw-alias-border-l2, rgba(100, 116, 139, 0.3));
+    background: var(--dsw-alias-bg-layer-1, #fff);
+    color: inherit;
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: border-color 150ms ease, background 150ms ease, transform 100ms ease;
+  }
+  .demo-btn:hover { border-color: var(--dsh-neon-color-2, #6366f1); }
+  .demo-btn:active { transform: translateY(1px); }
+  .demo-btn[aria-pressed="true"] {
+    border-color: var(--dsh-neon-color-2, #6366f1);
+    background: color-mix(in srgb, var(--dsh-neon-color-2, #6366f1) 22%, transparent);
+  }
+  .demo-btn.danger { border-color: rgba(239, 68, 68, 0.5); }
+  .demo-status {
+    font-size: 11px;
+    padding: 6px 8px;
+    border-radius: 8px;
+    background: var(--dsw-specific-bubble, rgba(59, 130, 246, 0.12));
+    margin-top: 8px;
+    word-break: break-word;
+  }
+  .demo-hint {
+    font-size: 11px;
+    opacity: 0.78;
+    margin: 4px 0 0;
+    padding-left: 16px;
+  }
+  .demo-hint li { margin-bottom: 3px; }
+  #demo-rpc-log {
+    max-height: 150px;
+    overflow: auto;
+    font-family: 'SF Mono', Consolas, 'Microsoft YaHei', monospace;
+    font-size: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .rpc-row {
+    display: grid;
+    grid-template-columns: 54px 1fr;
+    gap: 2px 6px;
+    padding: 3px 5px;
+    border-radius: 6px;
+    background: color-mix(in srgb, var(--dsw-alias-bg-layer-2, #f8fafc) 70%, transparent);
+  }
+  .rpc-time { opacity: 0.55; }
+  .rpc-kind { font-weight: 700; color: var(--dsh-neon-color-2, #6366f1); }
+  .rpc-detail { grid-column: 1 / -1; opacity: 0.82; word-break: break-all; }
+
+  /* ---------- 模拟 DSH 应用区 ---------- */
+  .demo-app {
+    flex: 1;
+    min-width: 0;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    background: transparent;
+    position: relative;
+  }
+  .demo-header {
+    height: 48px;
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 16px;
+    border-bottom: 1px solid var(--dsw-alias-border-l1, rgba(148, 163, 184, 0.25));
+    background: color-mix(in srgb, var(--dsw-alias-bg-base, #f4f7fc) 60%, transparent);
+  }
+  .demo-brand {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-weight: 800;
+    font-size: 13px;
+  }
+  .demo-logo { color: var(--dsh-neon-color-2, #6366f1); font-size: 16px; }
+  .slot-header { display: flex; align-items: center; gap: 8px; }
+  .demo-body {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    gap: 0;
+  }
+  .demo-chat {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    padding: 18px 22px 8px;
+    overflow: auto;
+  }
+  .demo-hero { display: none; }
+  .demo-app.hero-mode .demo-chat .demo-messages { display: none; }
+  .demo-app.hero-mode .demo-hero {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    flex: 1;
+    text-align: center;
+    gap: 6px;
+    padding-bottom: 26px;
+  }
+  .demo-app.hero-mode .demo-hero h2 { font-size: 24px; margin: 0; }
+  .demo-app.hero-mode .demo-hero p { margin: 0; opacity: 0.68; font-size: 12.5px; }
+  .demo-app.hero-mode .demo-sidebar-right { display: none; }
+  .demo-messages { display: flex; flex-direction: column; gap: 12px; max-width: 760px; width: 100%; margin: 0 auto; }
+  .msg {
+    max-width: 78%;
+    padding: 10px 13px;
+    border-radius: 14px;
+    font-size: 13px;
+    line-height: 1.6;
+    border: 1px solid var(--dsw-alias-border-l1, rgba(148, 163, 184, 0.25));
+    background: var(--dsw-alias-bg-layer-1, #fff);
+  }
+  .msg.user { align-self: flex-end; background: var(--dsw-specific-bubble, rgba(59, 130, 246, 0.12)); }
+  .msg.assistant { align-self: flex-start; }
+  .demo-sidebar-right {
+    width: 264px;
+    flex: none;
+    padding: 14px;
+    border-left: 1px solid var(--dsw-alias-border-l1, rgba(148, 163, 184, 0.25));
+    background: color-mix(in srgb, var(--dsw-specific-sidebar-fill, #eef3fa) 70%, transparent);
+    font-size: 12px;
+    overflow: auto;
+  }
+  .demo-sidebar-right h3 { margin: 0 0 8px; font-size: 13px; }
+  .demo-sidebar-uri {
+    padding: 8px;
+    border-radius: 8px;
+    background: var(--dsw-alias-bg-layer-2, #f8fafc);
+    font-family: 'SF Mono', Consolas, monospace;
+    font-size: 10px;
+    word-break: break-all;
+    margin-bottom: 8px;
+  }
+  .demo-composer-wrap {
+    flex: none;
+    padding: 8px 22px 18px;
+    display: flex;
+    justify-content: center;
+  }
+  .demo-composer {
+    width: 100%;
+    max-width: 720px;
+    border-radius: 18px;
+    border: 1px solid var(--dsw-alias-border-l2, rgba(100, 116, 139, 0.3));
+    padding: 12px 14px 10px;
+    background: var(--ngp-composer-bg, var(--dsw-specific-input-major, #fff));
+  }
+  .demo-composer-input {
+    min-height: 44px;
+    font-size: 13.5px;
+    padding: 2px 2px 8px;
+    color: var(--dsw-alias-label-secondary, #64748b);
+  }
+  .demo-composer-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .slot-input-left {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+    min-height: 28px;
+  }
+  .slot-entry { display: contents; }
+  .slot-mount { display: inline-flex; }
+  .demo-composer-right { display: flex; align-items: center; gap: 8px; }
+  .demo-model-label { font-size: 11px; opacity: 0.72; white-space: nowrap; }
+  .demo-send-btn {
+    height: 28px;
+    padding: 0 14px;
+    border-radius: 999px;
+    border: 0;
+    background: var(--dsh-neon-color-2, #6366f1);
+    color: #fff;
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  .slot-overlay { display: contents; }
+  .demo-mini-note {
+    font-size: 11px;
+    opacity: 0.72;
+    margin-top: 6px;
+  }
+  .demo-badge {
+    display: inline-block;
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--dsh-neon-color-2, #6366f1) 22%, transparent);
+    font-size: 10.5px;
+    font-weight: 700;
+  }
+  @media (max-width: 900px) {
+    .demo-panel { width: 250px; }
+    .demo-sidebar-right { display: none; }
+  }
+</style>
+</head>
+<body>
+<div id="demo-root">
+  <aside class="demo-panel" aria-label="演示控制台">
+    <h1>Neon Glass Pet 演示台</h1>
+    <div class="subtitle">加载真实 <code>lib/client.js</code> + Mock DSH 宿主（纯静态，无需构建工具）</div>
+
+    <div class="panel-group">
+      <div class="panel-title">宿主与外观</div>
+      <div class="btn-row">
+        <button type="button" class="demo-btn" id="demo-theme-toggle">切换明暗：浅色</button>
+        <button type="button" class="demo-btn" id="demo-hero-toggle">Hero 新会话页</button>
+        <button type="button" class="demo-btn" id="demo-model-reasoner" aria-pressed="true">Reasoner</button>
+        <button type="button" class="demo-btn" id="demo-model-chat" aria-pressed="false">Chat（无推理）</button>
+      </div>
+      <div class="btn-row" style="margin-top:6px">
+        <button type="button" class="demo-btn" data-material="matte" aria-pressed="true">磨砂</button>
+        <button type="button" class="demo-btn" data-material="liquid" aria-pressed="false">通透</button>
+        <button type="button" class="demo-btn" data-material="solid" aria-pressed="false">纯色</button>
+        <button type="button" class="demo-btn" id="demo-neon-toggle" aria-pressed="true">霓虹：开</button>
+        <button type="button" class="demo-btn" id="demo-aurora-toggle" aria-pressed="true">极光：开</button>
+      </div>
+      <div class="demo-status" id="demo-plugin-status">正在挂载插件…</div>
+    </div>
+
+    <div class="panel-group">
+      <div class="panel-title">任务状态模拟（真实会话信号）</div>
+      <div class="btn-row">
+        <button type="button" class="demo-btn" data-sim="idle">Idle</button>
+        <button type="button" class="demo-btn" data-sim="thinking">Thinking</button>
+        <button type="button" class="demo-btn" data-sim="tool">Tool</button>
+        <button type="button" class="demo-btn" data-sim="streaming">Streaming</button>
+        <button type="button" class="demo-btn" data-sim="done">Done</button>
+        <button type="button" class="demo-btn" data-sim="error">Error</button>
+        <button type="button" class="demo-btn" data-sim="pat">Pat 抚摸</button>
+      </div>
+      <div class="demo-mini-note" id="demo-state-readout">状态：idle</div>
+      <div class="demo-mini-note">拖拽：按住像素宠物移动 ≥5px 进入悬空扑腾；松手靠近输入框上沿 28px 内磁吸落座。</div>
+    </div>
+
+    <div class="panel-group">
+      <div class="panel-title">智能体团队与子宠物</div>
+      <div class="btn-row">
+        <button type="button" class="demo-btn" id="demo-team-toggle" aria-pressed="false">Team：关</button>
+        <button type="button" class="demo-btn" id="demo-add-subagent">+1 Subagent</button>
+        <button type="button" class="demo-btn" id="demo-add-six">+6 小队</button>
+        <button type="button" class="demo-btn" id="demo-complete-subagent">完成一个</button>
+        <button type="button" class="demo-btn danger" id="demo-clear-subagents">清空</button>
+      </div>
+      <div class="demo-mini-note" id="demo-subagent-readout">子代理：0（同屏最多 4 只 + N 小队徽章）</div>
+    </div>
+
+    <div class="panel-group">
+      <div class="panel-title">RPC 调用日志</div>
+      <div id="demo-rpc-log">暂无调用</div>
+      <div class="demo-mini-note">拖动推理滑块时只更新霓虹预览（0 次 RPC）；松手才提交一次。</div>
+    </div>
+
+    <div class="panel-group">
+      <div class="panel-title">插件生命周期</div>
+      <div class="btn-row">
+        <button type="button" class="demo-btn" id="demo-unmount-btn">卸载插件</button>
+        <button type="button" class="demo-btn" id="demo-mount-btn">重新挂载</button>
+        <button type="button" class="demo-btn danger" id="demo-reset-btn">重置偏好</button>
+      </div>
+      <div class="demo-mini-note">卸载会清理样式、观察器、定时器与槽位；重新挂载后全部恢复。</div>
+    </div>
+
+    <div class="panel-group">
+      <div class="panel-title">验收操作提示</div>
+      <ul class="demo-hint">
+        <li>悬停或右键像素宠物 → Buddy Card（5 维属性 / 昵称 / 换宠 / Shiny / 投喂 / 静音 / 归位 / 隐藏）。</li>
+        <li>点击宠物 → 抚摸（爱心粒子 + 好感 +1，3 秒冷却）；投喂消耗小鱼干 +5 好感。</li>
+        <li>顶栏「🐳 外观」→ 材质、霓虹、物种、Shiny、气泡静音、归位、隐藏/召唤。</li>
+        <li>拖动输入框左侧推理滑块 → 霓虹实时变色变速；松手提交一次。</li>
+        <li>点击「团队协作」胶囊 → 开启一键直开；关闭时（发送过消息后）需二次确认。</li>
+        <li>点击子宠物或「+N 小队」名单项 → 右侧栏显示 <code>dsh-resource://subagentchat/...</code>。</li>
+      </ul>
+    </div>
+  </aside>
+
+  <main class="demo-app" id="demo-app">
+    <header class="demo-header">
+      <div class="demo-brand"><span class="demo-logo">◈</span> Neon Glass Pet · Mock DSH Host</div>
+      <div class="demo-header-actions"><div id="slot-header-utilities" class="slot-header"></div></div>
+    </header>
+
+    <div class="demo-body">
+      <section class="demo-chat">
+        <div class="demo-hero">
+          <h2>有什么可以帮你？</h2>
+          <p>Hero 新会话页：输入框居中，宠物依然稳稳站在输入框上沿</p>
+        </div>
+        <div class="demo-messages" id="demo-messages">
+          <div class="msg user">帮我给 DSH 做一个磨砂霓虹 + 像素小宠物的皮肤插件。</div>
+          <div class="msg assistant">已拆分为磨砂玻璃材质、流动霓虹灯条、推理等级滑块、团队协作开关与子宠物编队五个模块，动手实现中～</div>
+        </div>
+      </section>
+      <aside class="demo-sidebar-right" id="demo-sidebar-right" hidden>
+        <h3>右侧栏 · 子代理会话</h3>
+        <div class="demo-sidebar-uri" id="demo-sidebar-uri"></div>
+        <div id="demo-sidebar-desc"></div>
+      </aside>
+    </div>
+
+    <div class="demo-composer-wrap">
+      <div class="demo-composer" data-composer-card data-composer-session="demo-session" id="demo-composer">
+        <div class="demo-composer-input">告诉 DeepSeek 你想构建什么…（点击「发送」模拟一轮对话）</div>
+        <div class="demo-composer-row">
+          <div id="slot-input-left" class="slot-input-left"></div>
+          <div class="demo-composer-right">
+            <span class="demo-model-label" id="demo-model-label">DeepSeek Reasoner</span>
+            <button type="button" class="demo-send-btn" id="demo-send-btn">发送</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </main>
+</div>
+<div id="slot-overlay" class="slot-overlay"></div>
+
+<!-- 静态 vendored React 19.3.1 生产构建（见 demo/vendor/README.md），免构建工具 / 离线可直开 -->
+<script src="vendor/scheduler.js"></script>
+<script src="vendor/react.js"></script>
+<script src="vendor/react-dom.js"></script>
+<script src="vendor/react-dom-client.js"></script>
+<script>
+  // 模拟 DSH 模块加载器：lib/client.js 作为 classic script 执行后只会注册惰性 factory
+  window.__ModuleLoader__ = {
+    load: function (definition) { window.__ngpDefinition = definition; },
+  };
+</script>
+<script src="../lib/client.js"></script>
+<script>
+(function () {
+  'use strict';
+  var cjs = window.__ngpCjs;
+  var React = cjs.react;
+  var ReactDOM = cjs['react-dom'];
+  var ReactDOMClient = cjs['react-dom-client'];
+  var SESSION_ID = 'demo-session';
+  var STORAGE_KEY = 'dsh-ngp:preferences:v1';
+  var $ = function (id) { return document.getElementById(id); };
+
+  // ---------------------------------------------------------------------------
+  // 极简 observable
+  // ---------------------------------------------------------------------------
+  function createStore(initial) {
+    var value = initial;
+    var listeners = new Set();
+    return {
+      getSnapshot: function () { return value; },
+      subscribe: function (listener) {
+        listeners.add(listener);
+        return function () { listeners.delete(listener); };
+      },
+      set: function (next) {
+        value = typeof next === 'function' ? next(value) : next;
+        listeners.forEach(function (listener) { try { listener(); } catch (error) { console.error(error); } });
+      },
+    };
+  }
+
+  // ---------------------------------------------------------------------------
+  // RPC 日志
+  // ---------------------------------------------------------------------------
+  var rpcLog = [];
+  function logRpc(kind, detail) {
+    rpcLog.unshift({ time: new Date().toLocaleTimeString('zh-CN', { hour12: false }), kind: kind, detail: detail });
+    if (rpcLog.length > 28) rpcLog.pop();
+    renderRpcLog();
+  }
+  function renderRpcLog() {
+    var el = $('demo-rpc-log');
+    if (!el) return;
+    el.innerHTML = '';
+    if (rpcLog.length === 0) { el.textContent = '暂无调用'; return; }
+    rpcLog.forEach(function (item) {
+      var row = document.createElement('div');
+      row.className = 'rpc-row';
+      var time = document.createElement('span');
+      time.className = 'rpc-time';
+      time.textContent = item.time;
+      var kind = document.createElement('span');
+      kind.className = 'rpc-kind';
+      kind.textContent = item.kind;
+      var detail = document.createElement('span');
+      detail.className = 'rpc-detail';
+      try { detail.textContent = JSON.stringify(item.detail); } catch (e) { detail.textContent = String(item.detail); }
+      row.appendChild(time);
+      row.appendChild(kind);
+      row.appendChild(detail);
+      el.appendChild(row);
+    });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Mock 数据模型：主题 / 会话 / 模型目录 / 团队 / 子代理
+  // ---------------------------------------------------------------------------
+  var themeScheme = 'light';
+  var themeService = {
+    getTheme: function () { return { preference: themeScheme, active: { id: themeScheme, colorScheme: themeScheme } }; },
+  };
+
+  var sessionStore = createStore({
+    sessionId: SESSION_ID,
+    running: false,
+    subagent: null,
+    lastAgentError: null,
+    promptError: null,
+    openState: 'open',
+    blank: false,
+  });
+  var statusStore = createStore(new Map([
+    [SESSION_ID, { running: false, completionUnread: false, completionFailed: false }],
+  ]));
+
+  var chatStore = createStore(buildChatSnapshot(''));
+  function buildChatSnapshot(signal) {
+    var node = null;
+    if (signal === 'streaming') node = { kind: 'assistant-step', data: { status: 'running' } };
+    else if (signal && signal.indexOf('tool:') === 0) {
+      node = { kind: 'tool-call', data: { root: { phase: 'start', name: signal.slice(5) } } };
+    }
+    var order = node ? ['live-1'] : [];
+    return {
+      order: order,
+      nodes: { get: function (key) { return key === 'live-1' ? node : undefined; } },
+    };
+  }
+  function setChatSignal(signal) {
+    chatStore.set(buildChatSnapshot(signal || ''));
+  }
+
+  var MODEL_GROUPS = [{
+    id: 'deepseek',
+    name: 'DeepSeek',
+    models: [
+      {
+        id: 'deepseek-reasoner',
+        name: 'DeepSeek Reasoner',
+        reasoning: {
+          defaultEffort: 'medium',
+          efforts: [
+            { id: 'minimal', name: '极简' },
+            { id: 'low', name: '轻量' },
+            { id: 'medium', name: '均衡' },
+            { id: 'high', name: '深度' },
+            { id: 'max', name: '极限' },
+          ],
+        },
+      },
+      { id: 'deepseek-chat', name: 'DeepSeek Chat' },
+    ],
+  }];
+  var modelSelection = { provider: 'deepseek', model: 'deepseek-reasoner', reasoningEffort: 'medium' };
+  var lastUsedModel = null;
+  var directoryStore = createStore({
+    current: { provider: 'deepseek', model: 'deepseek-reasoner', reasoningEffort: 'medium' },
+    groups: MODEL_GROUPS,
+    status: 'ready',
+    failures: [],
+    pending: null,
+    error: null,
+  });
+
+  var TEAM_TASK_SUBJECTS = ['搭建磨砂皮肤', '编写像素精灵', '实现拖拽磁吸', '验证子宠物编队', '整理演示页面', '回归测试'];
+  var ROLE_POOL = [
+    { role: 'scout', label: '探索代码结构' },
+    { role: 'builder', label: '实现核心模块' },
+    { role: 'reviewer', label: '检查边界条件' },
+    { role: 'researcher', label: '核对 DSH 契约' },
+    { role: 'planner', label: '拆分任务步骤' },
+    { role: 'worker', label: '执行收尾工作' },
+  ];
+  var children = new Map();
+  var subagentSeq = 0;
+  var teamEnabled = false;
+  var listStore = createStore(buildList());
+
+  function buildList() {
+    var running = sessionStore.getSnapshot().running;
+    var byId = {};
+    byId[SESSION_ID] = { id: SESSION_ID, running: running, origin: 'root', retainedBy: { mainView: 1 } };
+    var catalog = [];
+    var tasks = [];
+    var index = 0;
+    children.forEach(function (child) {
+      byId[child.id] = {
+        id: child.id,
+        origin: 'subagent',
+        running: child.running && !child.completed,
+        projectionValues: child.completed ? { subagentTiming: { lastTurnCompleted: true } } : {},
+      };
+      catalog.push({ id: child.id, createdAt: 1700000000000 + index, mode: child.mode, name: child.name, label: child.label });
+      tasks.push({
+        id: 'task-' + child.id,
+        subject: TEAM_TASK_SUBJECTS[index % TEAM_TASK_SUBJECTS.length],
+        status: child.completed ? 'completed' : child.running ? 'in_progress' : 'pending',
+        ownerId: child.id,
+        ownerName: child.name,
+        ready: true,
+        blockedBy: [],
+        writeScopes: [],
+      });
+      index += 1;
+    });
+    var projections = {};
+    projections[SESSION_ID] = {
+      state: 'ready',
+      values: {
+        modelSelection: { lastUsed: lastUsedModel, next: Object.assign({}, modelSelection) },
+        agentTeam: { enabled: teamEnabled, tasks: tasks },
+        subagentCatalog: catalog,
+      },
+    };
+    return { ids: [SESSION_ID].concat(catalog.map(function (item) { return item.id; })), byId: byId, phase: 'ready', projectionsBySession: projections };
+  }
+  function refreshList() { listStore.set(buildList()); }
+
+  function setSessionRunning(running) {
+    sessionStore.set(Object.assign({}, sessionStore.getSnapshot(), { running: running }));
+    var statuses = new Map(statusStore.getSnapshot());
+    statuses.set(SESSION_ID, Object.assign({}, statuses.get(SESSION_ID) || {}, { running: running }));
+    statusStore.set(statuses);
+    refreshList();
+  }
+
+  function applyModelSelection(selection) {
+    modelSelection = Object.assign({}, selection);
+    lastUsedModel = Object.assign({}, selection);
+    directoryStore.set(Object.assign({}, directoryStore.getSnapshot(), { current: Object.assign({}, selection) }));
+    refreshList();
+    syncModelUi();
+  }
+
+  function setTeamEnabledLocal(enabled) {
+    teamEnabled = !!enabled;
+    refreshList();
+    syncTeamUi();
+  }
+
+  function addSubagent() {
+    var role = ROLE_POOL[subagentSeq % ROLE_POOL.length];
+    var id = 'child-' + (subagentSeq + 1);
+    children.set(id, {
+      id: id,
+      role: role.role,
+      name: role.role + '-' + (subagentSeq + 1),
+      label: role.label,
+      mode: 'continuable',
+      running: true,
+      completed: false,
+    });
+    subagentSeq += 1;
+    refreshList();
+    syncSubagentUi();
+  }
+  function completeSubagent() {
+    var done = null;
+    children.forEach(function (child) {
+      if (!done && child.running && !child.completed) {
+        child.running = false;
+        child.completed = true;
+        done = child;
+      }
+    });
+    refreshList();
+    syncSubagentUi();
+    return done;
+  }
+  function clearSubagents() {
+    children.clear();
+    subagentSeq = 0;
+    refreshList();
+    syncSubagentUi();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Mock DSH 服务
+  // ---------------------------------------------------------------------------
+  var remoteEvents = new Map();
+  var remote = {
+    session: {
+      selectModel: async function (request) {
+        logRpc('remote.session.selectModel', request);
+        applyModelSelection({ provider: request.provider, model: request.model, reasoningEffort: request.reasoningEffort });
+        return { ok: true, value: { selected: request } };
+      },
+    },
+    subagents: {
+      selectModelByUser: async function (request) {
+        logRpc('remote.subagents.selectModelByUser', request);
+        return { ok: true, value: { selected: request } };
+      },
+    },
+    agentTeams: {
+      setEnabled: async function (sessionId, enabled) {
+        logRpc('remote.agentTeams.setEnabled', { sessionId: sessionId, enabled: enabled });
+        setTeamEnabledLocal(enabled);
+        return { ok: true, value: undefined };
+      },
+    },
+    $on: function (event, listener) {
+      var set = remoteEvents.get(event);
+      if (!set) { set = new Set(); remoteEvents.set(event, set); }
+      set.add(listener);
+      return function () { set.delete(listener); };
+    },
+  };
+  function emitRemote(event) {
+    var args = Array.prototype.slice.call(arguments, 1);
+    (remoteEvents.get(event) || new Set()).forEach(function (listener) {
+      try { listener.apply(null, args); } catch (error) { console.error(error); }
+    });
+  }
+
+  var modelDirectories = {
+    directoryFor: function (sessionId) {
+      if (sessionId !== SESSION_ID) return null;
+      return {
+        store: directoryStore,
+        load: async function () { return directoryStore.getSnapshot(); },
+        select: async function (selection) {
+          logRpc('directory.select', selection);
+          applyModelSelection(selection);
+          return { ok: true, value: undefined };
+        },
+      };
+    },
+  };
+
+  var configForms = {
+    get: function (formId) {
+      if (formId === 'agent-team') {
+        return {
+          set: async function (field, value) {
+            logRpc('configForms.set', { form: 'agent-team', field: field, value: value });
+            return true;
+          },
+        };
+      }
+      if (formId === 'neon-glass-pet') return { get: function () { return undefined; }, set: function () {} };
+      return undefined;
+    },
+  };
+
+  var sessionsService = {
+    list: listStore,
+    subagentAddress: function (id) {
+      var child = children.get(id);
+      return child ? { parentSessionId: SESSION_ID, childSessionId: id, mode: child.mode } : undefined;
+    },
+    refreshProjections: async function () {},
+  };
+
+  var sidebarRight = {
+    mounted: createStore(SESSION_ID),
+    openResource: function (uri, options) {
+      logRpc('sidebarRight.openResource', { uri: uri, options: options });
+      showSidebarChat(uri);
+    },
+    open: function (uri) {
+      logRpc('sidebarRight.open', { uri: uri });
+      showSidebarChat(uri);
+    },
+  };
+  function showSidebarChat(uri) {
+    var panel = $('demo-sidebar-right');
+    panel.hidden = false;
+    $('demo-sidebar-uri').textContent = uri;
+    var match = /subagentchat\/session\/([^?]+)\?parent=([^&]+)&mode=(.+)$/.exec(uri);
+    var desc = '';
+    if (match) {
+      var childId = decodeURIComponent(match[1]);
+      var child = children.get(childId);
+      desc = child
+        ? '子代理 ' + child.name + '（' + child.label + '）· 模式 ' + decodeURIComponent(match[3])
+        : '子代理 ' + childId + '（演示中已移除）· 模式 ' + decodeURIComponent(match[3]);
+    } else {
+      desc = '已打开侧栏资源';
+    }
+    $('demo-sidebar-desc').textContent = desc;
+  }
+
+  // ---------------------------------------------------------------------------
+  // 槽位标准 props 与 Portal
+  // ---------------------------------------------------------------------------
+  function Portal(props) {
+    var layerState = React.useState(function () {
+      var el = document.createElement('div');
+      el.setAttribute('data-document-portal', '');
+      el.style.display = 'contents';
+      return el;
+    });
+    var layer = layerState[0];
+    React.useEffect(function () {
+      document.body.appendChild(layer);
+      return function () { layer.remove(); };
+    }, [layer]);
+    return ReactDOM.createPortal(props.children, layer);
+  }
+
+  var standardProps = {
+    sessionId: SESSION_ID,
+    useDocumentPortal: function () { return Portal; },
+    useProjection: function (key, selector) {
+      var list = React.useSyncExternalStore(listStore.subscribe, listStore.getSnapshot);
+      var snap = list.projectionsBySession[SESSION_ID];
+      var value = snap && snap.values ? snap.values[key] : undefined;
+      return typeof selector === 'function' ? selector(value) : value;
+    },
+    useSession: function (selector) {
+      var snapshot = React.useSyncExternalStore(sessionStore.subscribe, sessionStore.getSnapshot);
+      return selector(snapshot);
+    },
+    useSessions: function (selector) {
+      var state = React.useSyncExternalStore(listStore.subscribe, listStore.getSnapshot);
+      return selector(state);
+    },
+    useSessionStatus: function (selector) {
+      var statuses = React.useSyncExternalStore(statusStore.subscribe, statusStore.getSnapshot);
+      return selector(statuses);
+    },
+    useChat: function (selector) {
+      var chat = React.useSyncExternalStore(chatStore.subscribe, chatStore.getSnapshot);
+      return selector(chat);
+    },
+  };
+
+  // ---------------------------------------------------------------------------
+  // Mock Cordis Context 与槽位挂载
+  // ---------------------------------------------------------------------------
+  var runtimeRef = null;
+  var activeCtx = null;
+  var demoCleanups = [];
+  var slotContainers = {
+    'shell.overlay': $('slot-overlay'),
+    'conversation.input.left': $('slot-input-left'),
+    'conversation.session.header.utilities': $('slot-header-utilities'),
+  };
+
+  function createDemoContext() {
+    var listeners = new Map();
+    var cleanups = [];
+    var services = {
+      theme: themeService,
+      sessions: sessionsService,
+      modelDirectories: modelDirectories,
+      remote: remote,
+      sidebarRight: sidebarRight,
+      configForms: configForms,
+      'uiSession:sessionStatus': statusStore,
+      uiSession: { sessionStatus: statusStore },
+      ngpDemo: {
+        attach: function (runtime) {
+          runtimeRef = runtime;
+          demoCleanups.push(runtime.preferences.subscribe(function () { syncPrefsUi(); }));
+          demoCleanups.push(runtime.bridge.store.subscribe(function () { syncStateUi(); }));
+          demoCleanups.push(runtime.squad.store.subscribe(function () { syncSubagentUi(); }));
+          demoCleanups.push(runtime.interaction.subscribe(function () { syncStateUi(); }));
+          syncAllUi();
+        },
+      },
+    };
+    var ctx = {
+      effect: function (fn) {
+        var cleanup = fn();
+        if (typeof cleanup === 'function') cleanups.push(cleanup);
+        return function () { if (typeof cleanup === 'function') cleanup(); };
+      },
+      on: function (event, listener) {
+        var set = listeners.get(event);
+        if (!set) { set = new Set(); listeners.set(event, set); }
+        set.add(listener);
+        return function () { set.delete(listener); };
+      },
+      get: function (name) { return services[name]; },
+      emit: function (event) {
+        var args = Array.prototype.slice.call(arguments, 1);
+        (listeners.get(event) || new Set()).forEach(function (listener) { try { listener.apply(null, args); } catch (error) { console.error(error); } });
+      },
+      slots: {
+        inject: function (slotName, callback) {
+          var dispose = callback();
+          return typeof dispose === 'function' ? dispose : function () {};
+        },
+        register: function (entry, Component) {
+          var container = slotContainers[entry.name];
+          if (!container) return function () {};
+          var host = document.createElement('div');
+          host.className = 'slot-entry';
+          host.dataset.slotId = entry.id || '';
+          host.style.order = String(typeof entry.order === 'number' ? entry.order : 0);
+          var mount = document.createElement('div');
+          mount.className = 'slot-mount';
+          host.appendChild(mount);
+          container.appendChild(host);
+          var root = ReactDOMClient.createRoot(mount);
+          root.render(React.createElement(Component, standardProps));
+          return function () {
+            try { root.unmount(); } catch (error) { /* ignore */ }
+            host.remove();
+          };
+        },
+      },
+      dispose: function () {
+        for (var i = cleanups.length - 1; i >= 0; i -= 1) {
+          try { cleanups[i](); } catch (error) { console.error(error); }
+        }
+        cleanups.length = 0;
+        listeners.clear();
+        document.querySelectorAll('.slot-entry').forEach(function (el) { el.remove(); });
+      },
+    };
+    return ctx;
+  }
+
+  function mountPlugin() {
+    if (activeCtx) return;
+    if (!window.__ngpDefinition) {
+      $('demo-plugin-status').textContent = '未捕获 lib/client.js 的模块注册，请确认已先执行构建。';
+      return;
+    }
+    var plugin = window.__ngpDefinition.factory(function (spec) {
+      if (spec === 'react') return React;
+      throw new Error('unexpected external require: ' + spec);
+    });
+    activeCtx = createDemoContext();
+    try {
+      plugin.apply(activeCtx);
+      $('demo-plugin-status').textContent = '已挂载真实 lib/client.js（factory 已注册 4 个槽位）';
+    } catch (error) {
+      console.error(error);
+      $('demo-plugin-status').textContent = '挂载失败：' + (error && error.message ? error.message : String(error));
+    }
+    syncAllUi();
+  }
+
+  function unmountPlugin() {
+    if (!activeCtx) return;
+    activeCtx.dispose();
+    activeCtx = null;
+    runtimeRef = null;
+    for (var i = 0; i < demoCleanups.length; i += 1) { try { demoCleanups[i](); } catch (error) { /* ignore */ } }
+    demoCleanups = [];
+    $('demo-plugin-status').textContent = '插件已卸载：样式 / 属性 / 观察器 / 定时器 / 槽位已全部清理（可点击重新挂载）';
+    syncAllUi();
+  }
+
+  // ---------------------------------------------------------------------------
+  // 演示面板同步
+  // ---------------------------------------------------------------------------
+  function syncPrefsUi() {
+    var prefs = runtimeRef ? runtimeRef.preferences.get() : null;
+    document.querySelectorAll('[data-material]').forEach(function (btn) {
+      btn.setAttribute('aria-pressed', prefs && prefs.material === btn.dataset.material ? 'true' : 'false');
+    });
+    var neonBtn = $('demo-neon-toggle');
+    neonBtn.setAttribute('aria-pressed', prefs && prefs.neonEnabled ? 'true' : 'false');
+    neonBtn.textContent = prefs && prefs.neonEnabled ? '霓虹：开' : '霓虹：关';
+    var auroraBtn = $('demo-aurora-toggle');
+    auroraBtn.setAttribute('aria-pressed', prefs && prefs.auroraEnabled ? 'true' : 'false');
+    auroraBtn.textContent = prefs && prefs.auroraEnabled ? '极光：开' : '极光：关';
+    syncSubagentUi();
+  }
+
+  function syncModelUi() {
+    var name = modelSelection.model === 'deepseek-chat' ? 'DeepSeek Chat（Standard）' : 'DeepSeek Reasoner';
+    $('demo-model-label').textContent = name;
+    $('demo-model-reasoner').setAttribute('aria-pressed', modelSelection.model === 'deepseek-reasoner' ? 'true' : 'false');
+    $('demo-model-chat').setAttribute('aria-pressed', modelSelection.model === 'deepseek-chat' ? 'true' : 'false');
+  }
+
+  function syncTeamUi() {
+    var btn = $('demo-team-toggle');
+    btn.setAttribute('aria-pressed', teamEnabled ? 'true' : 'false');
+    btn.textContent = teamEnabled ? 'Team：开（主宠戴皇冠）' : 'Team：关';
+  }
+
+  function syncSubagentUi() {
+    var count = children.size;
+    var overflow = Math.max(0, count - 4);
+    $('demo-subagent-readout').textContent = '子代理：' + count + (overflow > 0 ? '（+' + overflow + ' 折叠为小队徽章）' : '') + ' · 同屏最多 4 只';
+  }
+
+  function syncStateUi() {
+    if (!runtimeRef) return;
+    var visual = runtimeRef.getVisualState();
+    var prefs = runtimeRef.preferences.get();
+    $('demo-state-readout').textContent = '状态：' + visual + ' · 材质 ' + prefs.material + ' · 好感 ' + prefs.affinity + ' · 小鱼干 ' + prefs.treats;
+    document.querySelectorAll('[data-sim]').forEach(function (btn) {
+      btn.setAttribute('aria-pressed', btn.dataset.sim === visual ? 'true' : 'false');
+    });
+  }
+
+  function syncAllUi() {
+    syncPrefsUi();
+    syncModelUi();
+    syncTeamUi();
+    syncSubagentUi();
+    syncStateUi();
+  }
+
+  // ---------------------------------------------------------------------------
+  // 演示交互按钮
+  // ---------------------------------------------------------------------------
+  function setSimulation(kind) {
+    if (!runtimeRef) return;
+    runtimeRef.setSimulatedState(null);
+    runtimeRef.clearTransient();
+    if (kind === 'idle') {
+      setChatSignal('');
+      setSessionRunning(false);
+    } else if (kind === 'thinking') {
+      setSessionRunning(true);
+      setChatSignal('');
+    } else if (kind === 'tool') {
+      setSessionRunning(true);
+      setChatSignal('tool:bash');
+    } else if (kind === 'streaming') {
+      setSessionRunning(true);
+      setChatSignal('streaming');
+    } else if (kind === 'done') {
+      setChatSignal('');
+      if (!sessionStore.getSnapshot().running) {
+        setSessionRunning(true);
+        setTimeout(function () { setSessionRunning(false); }, 140);
+      } else {
+        setSessionRunning(false);
+      }
+    } else if (kind === 'error') {
+      setChatSignal('');
+      emitRemote('api-session/error', SESSION_ID, '模拟错误：构建失败');
+      setSessionRunning(false);
+    } else if (kind === 'pat') {
+      setChatSignal('');
+      setSessionRunning(false);
+      runtimeRef.pat();
+    }
+    syncStateUi();
+  }
+
+  function bindUi() {
+    $('demo-theme-toggle').addEventListener('click', function () {
+      themeScheme = themeScheme === 'dark' ? 'light' : 'dark';
+      $('demo-theme-toggle').textContent = '切换明暗：' + (themeScheme === 'dark' ? '深色' : '浅色');
+      logRpc('theme.change', { colorScheme: themeScheme });
+      if (activeCtx) activeCtx.emit('theme/change', themeService.getTheme());
+      document.documentElement.setAttribute('data-demo-theme', themeScheme);
+    });
+    $('demo-hero-toggle').addEventListener('click', function () {
+      var app = $('demo-app');
+      var on = app.classList.toggle('hero-mode');
+      $('demo-hero-toggle').setAttribute('aria-pressed', on ? 'true' : 'false');
+      $('demo-hero-toggle').textContent = on ? '返回活跃对话页' : 'Hero 新会话页';
+      if (runtimeRef) {
+        runtimeRef.refreshComposer();
+        requestAnimationFrame(function () { if (runtimeRef) runtimeRef.refreshComposer(); });
+      }
+    });
+    document.querySelectorAll('[data-material]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        if (runtimeRef) runtimeRef.preferences.update({ material: btn.dataset.material });
+      });
+    });
+    $('demo-neon-toggle').addEventListener('click', function () {
+      if (!runtimeRef) return;
+      runtimeRef.preferences.update({ neonEnabled: !runtimeRef.preferences.get().neonEnabled });
+    });
+    $('demo-aurora-toggle').addEventListener('click', function () {
+      if (!runtimeRef) return;
+      runtimeRef.preferences.update({ auroraEnabled: !runtimeRef.preferences.get().auroraEnabled });
+    });
+    document.querySelectorAll('[data-sim]').forEach(function (btn) {
+      btn.addEventListener('click', function () { setSimulation(btn.dataset.sim); });
+    });
+    $('demo-model-reasoner').addEventListener('click', function () {
+      logRpc('demo.switchModel', { model: 'deepseek-reasoner' });
+      applyModelSelection({ provider: 'deepseek', model: 'deepseek-reasoner', reasoningEffort: 'medium' });
+    });
+    $('demo-model-chat').addEventListener('click', function () {
+      logRpc('demo.switchModel', { model: 'deepseek-chat' });
+      applyModelSelection({ provider: 'deepseek', model: 'deepseek-chat' });
+    });
+    $('demo-team-toggle').addEventListener('click', function () {
+      logRpc('demo.toggleTeam', { enabled: !teamEnabled });
+      setTeamEnabledLocal(!teamEnabled);
+    });
+    $('demo-add-subagent').addEventListener('click', function () { addSubagent(); });
+    $('demo-add-six').addEventListener('click', function () { for (var i = 0; i < 6; i += 1) addSubagent(); });
+    $('demo-complete-subagent').addEventListener('click', function () {
+      var done = completeSubagent();
+      if (!done) logRpc('demo.completeSubagent', { note: '没有运行中的子代理' });
+    });
+    $('demo-clear-subagents').addEventListener('click', function () { clearSubagents(); });
+    $('demo-send-btn').addEventListener('click', function () {
+      if (sessionStore.getSnapshot().running) return;
+      lastUsedModel = Object.assign({}, modelSelection);
+      refreshList();
+      setChatSignal('streaming');
+      setSessionRunning(true);
+      logRpc('demo.send', { model: modelSelection.model });
+      $('demo-messages').insertAdjacentHTML('beforeend', '<div class="msg user">（模拟发送）继续帮我完善一下。</div>');
+      setTimeout(function () {
+        setChatSignal('');
+        setSessionRunning(false);
+        $('demo-messages').insertAdjacentHTML('beforeend', '<div class="msg assistant">模拟回复已完成：宠物完成庆祝 + 小鱼干 +1。</div>');
+      }, 1300);
+    });
+    $('demo-unmount-btn').addEventListener('click', function () { unmountPlugin(); });
+    $('demo-mount-btn').addEventListener('click', function () { mountPlugin(); });
+    $('demo-reset-btn').addEventListener('click', function () {
+      try { window.localStorage.removeItem(STORAGE_KEY); } catch (error) { /* ignore */ }
+      window.location.reload();
+    });
+  }
+
+  // 启动
+  bindUi();
+  renderRpcLog();
+  mountPlugin();
+})();
+</script>
+</body>
+</html>
