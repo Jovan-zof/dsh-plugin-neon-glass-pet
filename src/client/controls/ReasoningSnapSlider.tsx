@@ -1,11 +1,21 @@
 import * as React from 'react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { NEON_TIER_VISUALS } from '../../shared/constants'
-import type { SlotComponentProps } from '../../shared/types'
+import type { ModelDirectoryState, ModelSelectionProjection, SlotComponentProps } from '../../shared/types'
+import {
+  pickModelGroups,
+  pickSelection,
+  resolveEffortView,
+} from '../runtime/session-bridge'
 import { tierForEffort } from '../theme/neon-controller'
 import { useBodyPortal } from '../runtime/portal'
 import type { PluginRuntime } from '../runtime/runtime'
-import { useStore } from './hooks'
+import {
+  useOptionalProjection,
+  useOptionalSession,
+  useOptionalSessions,
+  useStore,
+} from './hooks'
 import { SessionSignalProbe } from './SessionSignalProbe'
 
 export interface ReasoningSnapSliderProps extends SlotComponentProps {
@@ -14,13 +24,20 @@ export interface ReasoningSnapSliderProps extends SlotComponentProps {
 
 const EFFORT_TOOLTIP = '切换推理等级 · 下一轮请求生效'
 
+/** 目录服务尚未绑定/会话尚未建立目录时的稳定空 observable（保持 hooks 顺序稳定）。 */
+const EMPTY_DIRECTORY_OBSERVABLE: { getSnapshot: () => ModelDirectoryState | undefined; subscribe: (fn: () => void) => () => void } = {
+  getSnapshot: () => undefined,
+  subscribe: () => () => {},
+}
+
 /**
  * 推理等级分段吸附滑块（挂 `conversation.input.left`，id `neon-glass-pet.effort-slider`，order 200）。
  *
- * - 从 `modelSelection` 投影 + `modelDirectories` 读取当前模型的离散推理档位；
- * - 拖动 onInput 仅更新本地预览与霓虹 CSS 变量（60fps 零 RPC）；
+ * - 按自身 `props.sessionId` 独立读取该会话的 `modelDirectories.directoryFor(sessionId)` 与
+ *   `modelSelection` 投影，不共享全局主视图的目录/偏好（侧栏子代理 composer 不会改到根会话模型）；
+ * - 拖动 onInput 仅更新本地预览与（主视图的）霓虹 CSS 变量（60fps 零 RPC）；
  * - 仅在 pointerup / 键盘确认 / 原生 change 时提交一次（directory.select，回退 remote.session.selectModel /
- *   remote.subagents.selectModelByUser），并对同一目标去重；
+ *   remote.subagents.selectModelByUser），并 await 结果：失败时回退预览并允许重试同一档位；
  * - 模型不支持推理调节时渲染只读 `Standard` 胶囊。
  */
 export function ReasoningSnapSlider(props: ReasoningSnapSliderProps): React.ReactElement {
@@ -28,7 +45,36 @@ export function ReasoningSnapSlider(props: ReasoningSnapSliderProps): React.Reac
   const bridge = useStore(runtime.bridge.store)
   const portal = useBodyPortal(props.useDocumentPortal)
   const sessionId = props.sessionId ?? bridge.activeSessionId ?? ''
-  const effort = bridge.effort
+  const isActiveSession = !props.sessionId || props.sessionId === bridge.activeSessionId
+
+  // 该会话是否为子代理/侧栏子会话：优先消费本槽位注入的 hooks，再回退会话桥
+  const addressedChild = useOptionalSession<boolean>(
+    props.useSession,
+    (snapshot) => snapshot?.subagent !== null && snapshot?.subagent !== undefined,
+    false,
+  )
+  const listedChild = useOptionalSessions<boolean>(
+    props.useSessions,
+    (state) => state?.byId?.[sessionId]?.origin === 'subagent',
+    false,
+  )
+  const isSubagentSession = addressedChild || listedChild || runtime.bridge.isSubagentSession(sessionId)
+
+  // 按 sessionId 独立解析模型目录与投影
+  const hookProjection = useOptionalProjection<ModelSelectionProjection>(props.useProjection, 'modelSelection')
+  const directory = runtime.resolveSessionDirectory(sessionId)
+  const directoryState = useStore(directory?.store ?? EMPTY_DIRECTORY_OBSERVABLE)
+  const groups = pickModelGroups(
+    directoryState?.groups,
+    runtime.bridge.getCatalogGroups(),
+    directory?.catalogState?.groups,
+  )
+  const projection =
+    (hookProjection && typeof hookProjection === 'object' ? hookProjection : null) ??
+    runtime.bridge.getSessionProjection<ModelSelectionProjection>(sessionId, 'modelSelection') ??
+    (isActiveSession ? bridge.modelSelection : null)
+  const selection = directoryState?.current ?? pickSelection(projection)
+  const effort = resolveEffortView({ selection, groups })
   const efforts = effort.efforts
   const effortIds = efforts.map(item => item.id)
   const signature = `${effort.provider ?? ''}/${effort.model ?? ''}/${effortIds.join(',')}`
@@ -72,34 +118,63 @@ export function ReasoningSnapSlider(props: ReasoningSnapSliderProps): React.Reac
     }
   }, [effort.effortId])
 
-  // 会话切换时通知运行时当前会话
+  // 仅主视图组件上报 activeSessionId；子代理/侧栏子会话不覆盖根会话
   useEffect(() => {
-    if (props.sessionId) runtime.setActiveSessionId(props.sessionId)
-  }, [runtime, props.sessionId])
+    if (props.sessionId && !addressedChild && !listedChild) {
+      runtime.setActiveSessionId(props.sessionId)
+    }
+  }, [runtime, props.sessionId, addressedChild, listedChild])
+
+  const applyPreview = useCallback(
+    (tier: ReturnType<typeof tierForEffort>): void => {
+      if (isActiveSession) runtime.setEffortPreview(tier)
+    },
+    [isActiveSession, runtime],
+  )
 
   const commit = useCallback(
-    (index: number) => {
+    async (index: number): Promise<void> => {
       if (!supported || !effort.provider || !effort.model || !sessionId) return
       const clamped = Math.min(efforts.length - 1, Math.max(0, Math.floor(index)))
       const target = efforts[clamped]
       if (!target) return
-      const targetTier = tierForEffort(target.id, effortIds)
-      runtime.setEffortPreview(targetTier)
+      applyPreview(tierForEffort(target.id, effortIds))
       // 与当前生效档位一致时不发 RPC；同一目标去重，避免 pointerup + change 重复提交
       if (lastSubmittedRef.current === target.id) return
       if (clamped === committedIndex) return
       lastSubmittedRef.current = target.id
-      void runtime.commitEffort({
+      const result = await runtime.commitEffort({
         sessionId,
         provider: effort.provider,
         model: effort.model,
         effortId: target.id,
-        isSubagent: bridge.isSubagent,
+        isSubagent: isSubagentSession,
+        directory,
       })
+      if (!result || result.ok === false) {
+        // 失败：清空去重与本地预览，回到生效档位，允许再次提交同一档位
+        if (lastSubmittedRef.current === target.id) lastSubmittedRef.current = null
+        currentIndexRef.current = committedIndex
+        setPreviewIndex(null)
+      }
     },
-    [supported, effort.provider, effort.model, effortIds, sessionId, runtime, committedIndex, bridge.isSubagent, efforts],
+    [
+      supported,
+      effort.provider,
+      effort.model,
+      effortIds,
+      sessionId,
+      runtime,
+      committedIndex,
+      applyPreview,
+      isSubagentSession,
+      directory,
+      efforts,
+    ],
   )
-  commitRef.current = commit
+  commitRef.current = (index: number) => {
+    void commit(index)
+  }
 
   // 原生 change 事件（浏览器在松手时触发一次）→ 提交；与 pointerup 通过去重保证只发一次 RPC
   useEffect(() => {
@@ -125,11 +200,11 @@ export function ReasoningSnapSlider(props: ReasoningSnapSliderProps): React.Reac
     currentIndexRef.current = index
     setPreviewIndex(index)
     // 仅本地预览 + 霓虹即时变色，零网络请求
-    runtime.setEffortPreview(tierForEffort(target.id, effortIds))
+    applyPreview(tierForEffort(target.id, effortIds))
   }
 
   const handlePointerUp = (): void => {
-    commit(currentIndexRef.current)
+    void commit(currentIndexRef.current)
   }
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLInputElement>): void => {
@@ -144,7 +219,7 @@ export function ReasoningSnapSlider(props: ReasoningSnapSliderProps): React.Reac
     const clamped = Math.min(efforts.length - 1, Math.max(0, next))
     currentIndexRef.current = clamped
     setPreviewIndex(clamped)
-    commit(clamped)
+    void commit(clamped)
   }
 
   const showTip = (event: React.SyntheticEvent<HTMLElement>): void => {
@@ -168,7 +243,6 @@ export function ReasoningSnapSlider(props: ReasoningSnapSliderProps): React.Reac
   })
 
   if (!supported) {
-    const readonlyText = effort.label && effort.label !== 'Standard' ? `Standard` : 'Standard'
     return (
       <>
         {probe}
@@ -176,10 +250,10 @@ export function ReasoningSnapSlider(props: ReasoningSnapSliderProps): React.Reac
           className="ngp-effort-standard"
           data-testid="ngp-effort-standard"
           data-readonly="true"
-          title={effort.supported ? '当前模型不支持调节推理等级' : '当前模型未提供推理等级档位'}
+          title={effort.provider && effort.model ? '当前模型不支持调节推理等级' : '当前模型未提供推理等级档位'}
         >
           <span aria-hidden="true">⚡</span>
-          {readonlyText}
+          Standard
         </span>
       </>
     )
@@ -199,6 +273,7 @@ export function ReasoningSnapSlider(props: ReasoningSnapSliderProps): React.Reac
         data-testid="ngp-effort-slider"
         data-tier={tier}
         data-effort={efforts[currentIndex]?.id ?? ''}
+        data-session={sessionId}
         style={{ ['--ngp-effort-progress' as string]: `${progress}%` }}
       >
         <span className="ngp-effort-label">

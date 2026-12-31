@@ -111,6 +111,7 @@ export function PetStageOverlay(props: PetStageOverlayProps): React.ReactElement
 
   const [buddyOpen, setBuddyOpen] = useState(false)
   const pinnedRef = useRef(false)
+  const buddyCardRef = useRef<HTMLDivElement | null>(null)
   const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [statsExpanded, setStatsExpanded] = useState(true)
   const [nicknameDraft, setNicknameDraft] = useState(prefs.nickname)
@@ -368,6 +369,29 @@ export function PetStageOverlay(props: PetStageOverlayProps): React.ReactElement
     }
   }, [prefs.petEnabled])
 
+  // Buddy Card：Esc / 卡片外 pointerdown 关闭（右键固定的卡片同样适用）
+  useEffect(() => {
+    if (!buddyOpen) return
+    const closeOutside = (event: Event): void => {
+      const target = event.target as Node | null
+      if (target && buddyCardRef.current?.contains(target)) return
+      closeBuddyNow()
+    }
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') closeBuddyNow()
+    }
+    document.addEventListener('pointerdown', closeOutside)
+    document.addEventListener('mousedown', closeOutside)
+    document.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('pointerdown', closeOutside)
+      document.removeEventListener('mousedown', closeOutside)
+      document.removeEventListener('keydown', onKeyDown)
+    }
+    // closeBuddyNow 仅操作 refs 与 setState，引用最新闭包即可
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [buddyOpen])
+
   useEffect(() => {
     if (!overflowOpen) return
     const closeOutside = (event: Event): void => {
@@ -526,6 +550,7 @@ export function PetStageOverlay(props: PetStageOverlayProps): React.ReactElement
   const buddyCard =
     buddyOpen && !dragging ? (
       <div
+        ref={buddyCardRef}
         className="ngp-panel ngp-buddy-card"
         data-testid="ngp-buddy-card"
         data-placement={cardAbove ? 'above' : 'below'}
@@ -538,6 +563,16 @@ export function PetStageOverlay(props: PetStageOverlayProps): React.ReactElement
         onMouseLeave={scheduleBuddyClose}
         onContextMenu={(event) => event.preventDefault()}
       >
+        <button
+          type="button"
+          className="ngp-buddy-close"
+          data-testid="ngp-buddy-close"
+          aria-label="关闭 Buddy 属性卡"
+          title="关闭 (Esc)"
+          onClick={closeBuddyNow}
+        >
+          ×
+        </button>
         <div className="ngp-buddy-head">
           <div className="ngp-buddy-avatar">
             <SpriteView

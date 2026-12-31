@@ -4,6 +4,8 @@ import { Store } from './store'
 /** DSH 内置输入框卡片的稳定 DOM 标记（见 ui-conversation InputBar.tsx）。 */
 export const COMPOSER_CARD_SELECTOR = '[data-composer-card]'
 export const COMPOSER_SESSION_ATTR = 'data-composer-session'
+/** 输入框消失后的宽限时间：短暂切换（Hero↔活跃）保留旧矩形，超过后置空隐藏霓虹框。 */
+export const COMPOSER_GRACE_MS = 150
 
 function readRect(el: HTMLElement): ComposerRect {
   const raw = el.getBoundingClientRect()
@@ -43,6 +45,7 @@ export class ComposerAnchorTracker {
   private element: HTMLElement | null = null
   private resizeObserver: ResizeObserver | null = null
   private mutationObserver: MutationObserver | null = null
+  private clearTimer: ReturnType<typeof setTimeout> | null = null
   private disposed = false
   private scheduled = false
   private cleanups: Array<() => void> = []
@@ -109,14 +112,23 @@ export class ComposerAnchorTracker {
       this.detachResizeObserver()
       this.element = el
       this.attachResizeObserver(el)
-      if (el && typeof el.addEventListener === 'function') {
-        // 监听元素自身属性变化（极少数依赖实现不冒泡到 body 的场景）
-      }
     }
     if (!el) {
-      // 保留上一次测量值，防止 Hero↔对话切换时闪烁/消失
+      // 宽限期内保留上一次测量值，防止 Hero↔对话切换瞬间闪烁；
+      // 超过 COMPOSER_GRACE_MS 仍无输入框（如设置页）则置空，隐藏霓虹框并让宠物回退兜底位置
+      if (this.clearTimer === null && this.store.getSnapshot() !== null) {
+        this.clearTimer = setTimeout(() => {
+          this.clearTimer = null
+          if (this.disposed) return
+          if (this.findComposerElement() !== null) return
+          this.element = null
+          this.detachResizeObserver()
+          this.store.set(null)
+        }, COMPOSER_GRACE_MS)
+      }
       return this.store.getSnapshot()
     }
+    this.cancelClearTimer()
     const next = readRect(el)
     if (!sameRect(this.store.getSnapshot(), next)) {
       this.store.set(next)
@@ -127,6 +139,7 @@ export class ComposerAnchorTracker {
   dispose(): void {
     if (this.disposed) return
     this.disposed = true
+    this.cancelClearTimer()
     this.detachResizeObserver()
     for (const cleanup of this.cleanups.splice(0)) {
       try {
@@ -137,6 +150,12 @@ export class ComposerAnchorTracker {
     }
     this.mutationObserver = null
     this.element = null
+  }
+
+  private cancelClearTimer(): void {
+    if (this.clearTimer === null) return
+    clearTimeout(this.clearTimer)
+    this.clearTimer = null
   }
 
   private scheduleMeasure(): void {

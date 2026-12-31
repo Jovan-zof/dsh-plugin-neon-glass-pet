@@ -385,6 +385,30 @@ export function buildUiCss(): string {
   align-items: center;
   gap: 8px;
   margin-bottom: 8px;
+  padding-right: 22px;
+}
+.ngp-buddy-close {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: inherit;
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0.68;
+  display: grid;
+  place-items: center;
+}
+.ngp-buddy-close:hover,
+.ngp-buddy-close:focus-visible {
+  opacity: 1;
+  background: var(--dsw-alias-interactive-bg-hover, rgba(148, 163, 184, 0.18));
 }
 .ngp-buddy-avatar {
   width: 36px;

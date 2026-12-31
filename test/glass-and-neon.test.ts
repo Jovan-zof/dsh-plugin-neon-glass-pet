@@ -78,6 +78,80 @@ describe('磨砂玻璃材质（glass）', () => {
     expect(harness.runtime.glass.store.getSnapshot().scheme).toBe('light')
   })
 
+  it('--dsw-* 变量同时作用到 body：压过宿主 body 默认值（不被 body 声明遮蔽）', () => {
+    // 模拟真实 DSH design-platform.css：宿主把 --dsw-* 直接声明在 body 上
+    const hostStyle = document.createElement('style')
+    hostStyle.id = 'host-body-defaults'
+    hostStyle.textContent = 'body { --dsw-alias-bg-base: rgb(1, 2, 3); --dsw-specific-input-major: rgb(4, 5, 6); }'
+    document.head.appendChild(hostStyle)
+    const theme = {
+      scheme: 'dark' as 'dark' | 'light',
+      getTheme(): ThemeSnapshot {
+        return { active: { colorScheme: this.scheme } }
+      },
+    }
+    const harness = track(createHarness({ services: { theme } }))
+    const css = document.getElementById('dsh-ngp-style-glass')?.textContent ?? ''
+
+    // 材质规则与无障碍降级规则都按 data-ngp-scheme + body 作用域输出
+    expect(css).toContain(':root[data-ngp-material="matte"][data-ngp-scheme="light"] body')
+    expect(css).toContain(':root[data-ngp-material="matte"][data-ngp-scheme="dark"] body')
+    expect(css).toContain(':root[data-ngp-material="liquid"][data-ngp-scheme="light"] body')
+    expect(css).toContain(':root[data-ngp-material][data-ngp-scheme="light"] body')
+    expect(css).toContain(':root[data-ngp-material][data-ngp-scheme="dark"] body')
+    const reducedIndex = css.indexOf('@media (prefers-reduced-transparency: reduce)')
+    const forcedIndex = css.indexOf('@media (forced-colors: active)')
+    expect(reducedIndex).toBeGreaterThan(-1)
+    const reducedBlock = css.slice(reducedIndex, forcedIndex)
+    // 降级覆盖同时包含暗色与浅色纯色值，不再写死浅色
+    expect(reducedBlock).toContain('--dsw-alias-bg-base: #0b0f1c')
+    expect(reducedBlock).toContain('--dsw-alias-bg-base: #ffffff')
+
+    const bodyVar = (name: string): string =>
+      window.getComputedStyle(document.body).getPropertyValue(name).trim()
+    // 宿主 body 默认值被插件 body 规则覆盖（暗色 matte）
+    expect(bodyVar('--dsw-alias-bg-base')).toBe('rgba(10, 14, 26, 0.76)')
+    expect(bodyVar('--dsw-specific-input-major')).toBe('rgba(18, 24, 42, 0.72)')
+    expect(bodyVar('--dsw-alias-bg-base')).not.toBe('rgb(1, 2, 3)')
+
+    harness.runtime.preferences.update({ material: 'liquid' })
+    expect(bodyVar('--dsw-alias-bg-base')).toBe('rgba(8, 12, 24, 0.44)')
+
+    theme.scheme = 'light'
+    harness.ctx.emit('theme/change', { active: { colorScheme: 'light' } })
+    expect(bodyVar('--dsw-alias-bg-base')).toBe('rgba(240, 246, 255, 0.46)')
+
+    hostStyle.remove()
+    harness.ctx.dispose()
+    openHarnesses.splice(openHarnesses.indexOf(harness), 1)
+  })
+
+  it('P1-1：theme 服务晚到通过 ctx.inject 动态绑定；theme/change 直接消费 snapshot 入参', () => {
+    const harness = track(createHarness({ dynamicInject: true, services: {} }))
+    const root = document.documentElement
+    expect(root.getAttribute('data-ngp-scheme')).toBe('light')
+
+    let current: 'light' | 'dark' = 'dark'
+    harness.setService('theme', { getTheme: () => ({ active: { colorScheme: current } }) })
+    expect(root.getAttribute('data-ngp-scheme')).toBe('dark')
+    expect(harness.runtime.glass.store.getSnapshot().scheme).toBe('dark')
+
+    // 事件 snapshot 优先：即便 getTheme 仍返回旧值也能切换到 light
+    harness.ctx.emit('theme/change', { active: { colorScheme: 'light' } })
+    expect(root.getAttribute('data-ngp-scheme')).toBe('light')
+    expect(harness.runtime.glass.store.getSnapshot().scheme).toBe('light')
+
+    // 服务移除后回退系统方案（matchMedia 默认 light）
+    harness.removeService('theme')
+    expect(root.getAttribute('data-ngp-scheme')).toBe('light')
+
+    // 重新挂载后再次自动绑定
+    current = 'dark'
+    harness.setService('theme', { getTheme: () => ({ active: { colorScheme: current } }) })
+    expect(root.getAttribute('data-ngp-scheme')).toBe('dark')
+    harness.ctx.dispose()
+  })
+
   it('prefers-reduced-transparency / forced-colors 自动降级为 solid，取消后恢复', () => {
     const controller = globalThis.__matchMediaController!
     const harness = track(createHarness({ services: {} }))

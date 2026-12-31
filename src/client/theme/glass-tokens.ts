@@ -1,4 +1,5 @@
 import { AURORA_BACKDROP_ID, GRAIN_OVERLAY_ID } from '../../shared/constants'
+import type { GlassMaterial } from '../../shared/types'
 
 /** 低透明度 SVG 分形噪点（feTurbulence）data URI。 */
 export const GRAIN_NOISE_DATA_URI =
@@ -188,39 +189,44 @@ function paletteVars(p: MaterialPalette): string {
   --dsw-specific-file-upload-track: ${p.layer2};`
 }
 
-const SOLID_OVERRIDE_VARS = `
-  --ngp-blur: 0px;
-  --ngp-saturate: 100%;
-  --ngp-grain-opacity: 0;
-  --dsw-alias-bg-base: #ffffff;
-  --dsw-alias-bg-layer-1: #ffffff;
-  --dsw-alias-bg-layer-2: #f8fafc;
-  --dsw-alias-bg-overlay: #ffffff;
-  --dsw-specific-input-major: #ffffff;
-  --dsw-specific-sidebar-fill: #f1f5f9;
-  --dsw-specific-sidebar-glass-fill: #f8fafc;
-  --dsw-specific-menu: #ffffff;
-  --dsw-specific-bubble: #eff6ff;`
+/**
+ * 材质/明暗规则选择器：
+ * DSH 0.4.0-rc.2 把 `--dsw-alias-*` / `--dsw-specific-*` 直接声明在 body（以及暗色 body 属性、
+ * macOS `html[data-platform='darwin'] body`）上，只写在 html 上会被 body 自身声明完全遮蔽。
+ * `:root[data-ngp-material][data-ngp-scheme] body` 特异度 (0,3,1) 可压过宿主 body 与 macOS 变体，
+ * 且完全不触碰/匹配 DSH 的 data-ds-* 属性。
+ */
+function materialSelectors(material: GlassMaterial, scheme: 'light' | 'dark'): string {
+  const attr = `[data-ngp-material="${material}"][data-ngp-scheme="${scheme}"]`
+  return `html${attr},\n:root${attr} body`
+}
+
+function solidOverrideSelectors(scheme: 'light' | 'dark'): string {
+  const attr = `[data-ngp-material][data-ngp-scheme="${scheme}"]`
+  return `html${attr},\n  :root${attr} body`
+}
 
 /** 生成玻璃材质样式（同时覆盖 --dsw-alias-* 与 --dsw-specific-* 双层变量）。 */
 export function buildGlassCss(): string {
   return `
-html[data-ngp-material="matte"][data-ngp-scheme="light"] {${paletteVars(MATTE_LIGHT)}
+${materialSelectors('matte', 'light')} {${paletteVars(MATTE_LIGHT)}
 }
-html[data-ngp-material="matte"][data-ngp-scheme="dark"] {${paletteVars(MATTE_DARK)}
+${materialSelectors('matte', 'dark')} {${paletteVars(MATTE_DARK)}
 }
-html[data-ngp-material="liquid"][data-ngp-scheme="light"] {${paletteVars(LIQUID_LIGHT)}
+${materialSelectors('liquid', 'light')} {${paletteVars(LIQUID_LIGHT)}
 }
-html[data-ngp-material="liquid"][data-ngp-scheme="dark"] {${paletteVars(LIQUID_DARK)}
+${materialSelectors('liquid', 'dark')} {${paletteVars(LIQUID_DARK)}
 }
-html[data-ngp-material="solid"][data-ngp-scheme="light"] {${paletteVars(SOLID_LIGHT)}
+${materialSelectors('solid', 'light')} {${paletteVars(SOLID_LIGHT)}
 }
-html[data-ngp-material="solid"][data-ngp-scheme="dark"] {${paletteVars(SOLID_DARK)}
+${materialSelectors('solid', 'dark')} {${paletteVars(SOLID_DARK)}
 }
 
-/* 无障碍降级：减少透明 / 强制高对比时强制纯色外观，关闭模糊与噪点 */
+/* 无障碍降级：减少透明 / 强制高对比时按明暗方案强制纯色外观，关闭模糊与噪点 */
 @media (prefers-reduced-transparency: reduce) {
-  html[data-ngp-material] {${SOLID_OVERRIDE_VARS}
+  ${solidOverrideSelectors('light')} {${paletteVars(SOLID_LIGHT)}
+  }
+  ${solidOverrideSelectors('dark')} {${paletteVars(SOLID_DARK)}
   }
   html[data-ngp-material] [data-composer-card] {
     backdrop-filter: none !important;
@@ -232,7 +238,9 @@ html[data-ngp-material="solid"][data-ngp-scheme="dark"] {${paletteVars(SOLID_DAR
   }
 }
 @media (forced-colors: active) {
-  html[data-ngp-material] {${SOLID_OVERRIDE_VARS}
+  ${solidOverrideSelectors('light')} {${paletteVars(SOLID_LIGHT)}
+  }
+  ${solidOverrideSelectors('dark')} {${paletteVars(SOLID_DARK)}
   }
   html[data-ngp-material] [data-composer-card] {
     backdrop-filter: none !important;

@@ -484,7 +484,7 @@ export interface DshClientContext {
   inject?: (
     deps: string[] | Record<string, unknown>,
     callback: (injectedCtx: DshClientContext) => (() => void) | void,
-  ) => (() => void) | void
+  ) => unknown
   get?: <T = unknown>(serviceName: string) => T | undefined
   [key: string]: unknown
 }

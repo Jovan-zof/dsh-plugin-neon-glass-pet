@@ -28,6 +28,9 @@ describe('构建产物契约（bundle-contract）', () => {
     expect(code).not.toMatch(/^\s*(import|export)\s/m)
     expect(code).not.toMatch(/\bimport\.meta\b/)
 
+    // 只允许外层唯一一次 __ModuleLoader__.load 注册（重复注册会触发真实 ClientModuleSystem 抛错）
+    expect((code.match(/__ModuleLoader__\.load\s*\(/g) ?? [])).toHaveLength(1)
+
     // 外部 require 仅允许 react（无 Node 内置模块、无其他第三方包）
     const specs = new Set<string>()
     for (const match of code.matchAll(/\brequire\(\s*(["'])([^"']+)\1\s*\)/g)) {
@@ -89,8 +92,17 @@ describe('构建产物契约（bundle-contract）', () => {
     const rootRemove = vi.spyOn(document.documentElement, 'removeAttribute')
 
     let captured: { id: string; factory: (req: (id: string) => unknown) => { apply: (ctx: unknown) => void; inject?: string[] } } | null = null
+    // 镜像真实 DSH ClientModuleSystem：同一 id 重复注册直接抛 duplicate factory registration
+    const registeredIds = new Set<string>()
+    const loadCalls: string[] = []
     ;(window as unknown as { __ModuleLoader__: unknown }).__ModuleLoader__ = {
       load: vi.fn((definition: typeof captured) => {
+        if (!definition || typeof definition.id !== 'string') throw new Error('client-modules: invalid factory registration')
+        if (registeredIds.has(definition.id)) {
+          throw new Error(`client-modules: duplicate factory registration for "${definition.id}" (bundle executed twice without invalidate?)`)
+        }
+        registeredIds.add(definition.id)
+        loadCalls.push(definition.id)
         captured = definition
       }),
     }
@@ -99,8 +111,12 @@ describe('构建产物契约（bundle-contract）', () => {
     const execute = new Function(`${code}\n//# sourceURL=lib/client.js`)
     execute()
 
+    expect(loadCalls).toEqual(['dsh-plugin-neon-glass-pet'])
     expect(captured).not.toBeNull()
     expect(captured!.id).toBe('dsh-plugin-neon-glass-pet')
+    // 二次执行 bundle（如脚本被重复加载）会被加载器拒绝，且不会登记第二个 factory
+    expect(() => execute()).toThrow(/duplicate factory registration/)
+    expect(loadCalls).toHaveLength(1)
     const plugin = captured!.factory((spec: string) => {
       if (spec === 'react') return React
       throw new Error(`unexpected external require: ${spec}`)

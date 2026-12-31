@@ -1,33 +1,14 @@
 /**
- * 浏览器侧入口：DSH 以 classic <script> 执行 lib/client.js，
- * 因此这里只向 `window.__ModuleLoader__.load` 注册惰性 factory。
- * React 由宿主模块表通过 factory 的 `require('react')` 提供（详见各组件模块的 import），
- * 打包产物不会内联第二份 React。
+ * 浏览器侧入口模块。
+ *
+ * DSH 以 classic <script> 执行 lib/client.js 时，唯一一次
+ * `window.__ModuleLoader__.load({ id, factory(require) { ... } })` 注册由
+ * `scripts/build.mjs` 的外层 banner/footer 完成，并把本模块的导出作为 factory 返回值。
+ * 这里不能再调用 `window.__ModuleLoader__.load`：真实 `ClientModuleSystem.materialize()`
+ * 在 factory 执行期间仍持有该 id，重复注册会抛 `duplicate factory registration`。
  */
 import { apply, inject } from './plugin'
 
-interface ModuleLoaderLike {
-  load: (definition: {
-    id: string
-    factory: (require: (id: string) => unknown) => unknown
-  }) => void
-}
-
-declare global {
-  interface Window {
-    __ModuleLoader__?: ModuleLoaderLike
-  }
-}
-
 export const PLUGIN_MODULE_ID = 'dsh-plugin-neon-glass-pet'
-
-if (typeof window !== 'undefined' && window.__ModuleLoader__ && typeof window.__ModuleLoader__.load === 'function') {
-  window.__ModuleLoader__.load({
-    id: PLUGIN_MODULE_ID,
-    factory() {
-      return { inject, apply }
-    },
-  })
-}
 
 export { apply, inject }

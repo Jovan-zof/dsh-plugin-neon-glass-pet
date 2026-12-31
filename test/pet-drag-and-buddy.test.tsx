@@ -338,6 +338,65 @@ describe('宠物舞台组件（拖拽 / 磁吸 / 抚摸 / 投喂 / Buddy Card / 
     h.ctx.dispose()
   })
 
+  it('输入框消失超过 150ms 后隐藏霓虹框并回退兜底位置；重新出现后恢复吸附', async () => {
+    const h = setupOverlay()
+    expect(screen.getByTestId('ngp-neon-frame')).toBeTruthy()
+    expect(h.pet().dataset.fallback).toBe('false')
+
+    h.card!.remove()
+    await flush()
+    await flush()
+    // 宽限期内保留旧矩形（Hero↔活跃切换不闪烁）
+    advance(100)
+    expect(screen.getByTestId('ngp-neon-frame')).toBeTruthy()
+    expect(h.pet().dataset.fallback).toBe('false')
+
+    // 超过 150ms 仍无输入框（如设置页）→ 锚点置空，霓虹框隐藏，宠物回退兜底位置
+    advance(60)
+    expect(screen.queryByTestId('ngp-neon-frame')).toBeNull()
+    expect(h.pet().dataset.fallback).toBe('true')
+    expect(h.pet().style.left).toBe('24px')
+
+    // 输入框重新出现 → 自动恢复吸附与霓虹框
+    const nextCard = createComposerCard(makeRect(120, 470, 700, 130), 's1')
+    await flush()
+    await flush()
+    expect(screen.getByTestId('ngp-neon-frame')).toBeTruthy()
+    expect(h.pet().dataset.fallback).toBe('false')
+    expect(h.pet().style.left).toBe(`${120 + 700 * 0.08}px`)
+    nextCard.remove()
+    h.ctx.dispose()
+  })
+
+  it('右键固定的 Buddy Card 可通过 Esc / 卡片外 pointerdown / × 关闭，卡片内交互不关闭', () => {
+    const h = setupOverlay()
+    const pet = h.pet()
+
+    fireEvent.contextMenu(pet)
+    expect(screen.getByTestId('ngp-buddy-card')).toBeTruthy()
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.queryByTestId('ngp-buddy-card')).toBeNull()
+
+    fireEvent.contextMenu(pet)
+    expect(screen.getByTestId('ngp-buddy-card')).toBeTruthy()
+    fireEvent.pointerDown(document.body)
+    expect(screen.queryByTestId('ngp-buddy-card')).toBeNull()
+
+    fireEvent.contextMenu(pet)
+    expect(screen.getByTestId('ngp-buddy-card')).toBeTruthy()
+    fireEvent.click(screen.getByTestId('ngp-buddy-close'))
+    expect(screen.queryByTestId('ngp-buddy-card')).toBeNull()
+
+    // 卡片内部（属性卡区域）交互不会触发外部点击关闭
+    fireEvent.contextMenu(pet)
+    const card = screen.getByTestId('ngp-buddy-card')
+    fireEvent.pointerDown(screen.getByTestId('ngp-buddy-stats'))
+    fireEvent.click(screen.getByTestId('ngp-stats-toggle'))
+    expect(screen.queryByTestId('ngp-buddy-card')).toBeTruthy()
+    expect(card.isConnected).toBe(true)
+    h.ctx.dispose()
+  })
+
   it('悬停 / 右键弹出 Buddy Card（document.body Portal）：昵称、物种、Shiny、好感、小鱼干与 5 维属性', () => {
     const h = setupOverlay()
     const pet = h.pet()
@@ -560,6 +619,9 @@ describe('宠物舞台组件（拖拽 / 磁吸 / 抚摸 / 投喂 / Buddy Card / 
     advance(3200)
     expect(screen.queryByTestId('ngp-bubble')).toBeNull()
 
+    // 点击宠物属于卡片外 pointerdown：卡片已自动关闭，重新右键打开后关闭静音
+    expect(screen.queryByTestId('ngp-buddy-card')).toBeNull()
+    fireEvent.contextMenu(h.pet())
     fireEvent.click(screen.getByTestId('ngp-mute-button'))
     expect(h.runtime.preferences.get().muteBubbles).toBe(false)
     pointerDown(h.pet(), 300, 460)

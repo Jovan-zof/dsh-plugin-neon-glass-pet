@@ -101,6 +101,11 @@ if (client) {
     fail('lib/client.js 必须以 window.__ModuleLoader__.load( 开头（classic script 注册 factory）')
   }
   if (!client.includes('window.__ModuleLoader__.load')) fail('lib/client.js 缺少 window.__ModuleLoader__.load')
+  // 真实 DSH ClientModuleSystem 在 factory 执行期间保留该 id，重复注册会抛错：必须恰好注册 1 次
+  const loaderCalls = client.match(/__ModuleLoader__\.load\s*\(/g) ?? []
+  if (loaderCalls.length !== 1) {
+    fail(`lib/client.js 中 __ModuleLoader__.load 调用必须恰好 1 次，实际 ${loaderCalls.length} 次（避免 duplicate factory registration）`)
+  }
   if (!client.includes(PLUGIN_ID)) fail(`lib/client.js 缺少插件 id ${PLUGIN_ID}`)
   if (!/factory\s*\(\s*require\s*\)/.test(client)) fail('lib/client.js factory 必须接收 require 参数')
 

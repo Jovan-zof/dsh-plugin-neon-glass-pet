@@ -454,7 +454,7 @@ export interface DshClientContext {
     slots?: SlotsService;
     effect?: (fn: () => (() => void) | void) => (() => void) | void;
     on?: (event: string, listener: (...args: unknown[]) => void) => (() => void) | void;
-    inject?: (deps: string[] | Record<string, unknown>, callback: (injectedCtx: DshClientContext) => (() => void) | void) => (() => void) | void;
+    inject?: (deps: string[] | Record<string, unknown>, callback: (injectedCtx: DshClientContext) => (() => void) | void) => unknown;
     get?: <T = unknown>(serviceName: string) => T | undefined;
     [key: string]: unknown;
 }

@@ -100,6 +100,9 @@ export class SubagentSquadManager {
 
   private entries: SubagentPetEntry[] = []
   private teamEnabled = false
+  /** 已庆祝退场或初始即为历史 done 的子代理 id：除非重新变为 running，否则不再入场。 */
+  private dismissedDoneIds = new Set<string>()
+  private lastSessionId: string | null = null
   private timer: ReturnType<typeof setTimeout> | null = null
   private disposed = false
   private readonly now: () => number
@@ -124,13 +127,32 @@ export class SubagentSquadManager {
 
   subscribe = (listener: () => void): (() => void) => this.store.subscribe(listener)
 
-  sync(inputs: readonly SubagentPetInput[], options: { teamEnabled?: boolean } = {}): SquadSnapshot {
+  sync(inputs: readonly SubagentPetInput[], options: { teamEnabled?: boolean; sessionId?: string | null } = {}): SquadSnapshot {
     if (this.disposed) return this.getSnapshot()
     const now = this.now()
     let changed = false
     if (typeof options.teamEnabled === 'boolean' && this.teamEnabled !== options.teamEnabled) {
       this.teamEnabled = options.teamEnabled
       changed = true
+    }
+    // 切换根会话：清空旧会话编队与“已退场”记忆，避免跨会话串台
+    if (options.sessionId !== undefined && options.sessionId !== this.lastSessionId) {
+      if (this.lastSessionId !== null) {
+        if (this.entries.length > 0) {
+          this.entries = []
+          changed = true
+        }
+        this.dismissedDoneIds.clear()
+        if (this.timer !== null) {
+          try {
+            this.clearTimer(this.timer)
+          } catch {
+            // ignore
+          }
+          this.timer = null
+        }
+      }
+      this.lastSessionId = options.sessionId ?? null
     }
 
     const existingById = new Map(this.entries.map(entry => [entry.id, entry] as const))
@@ -141,8 +163,18 @@ export class SubagentSquadManager {
       seen.add(input.id)
       const badge = roleBadgeFor(input.role, input.name, input.id)
       const roleColor = roleColorFor(badge)
+      // 已退场/历史 done 的子代理：仅当重新 running 时才允许再次入场
+      if (this.dismissedDoneIds.has(input.id)) {
+        if (input.status !== 'running') continue
+        this.dismissedDoneIds.delete(input.id)
+      }
       const existing = existingById.get(input.id)
       if (!existing) {
+        if (input.status === 'done') {
+          // 初始加载时已是 done 的历史子代理不播放入场/庆祝动画
+          this.dismissedDoneIds.add(input.id)
+          continue
+        }
         const attention = input.status === 'error' || input.status === 'attention'
         const created: SubagentPetEntry = {
           ...input,
@@ -254,16 +286,31 @@ export class SubagentSquadManager {
       this.timer = null
     }
     this.entries = []
+    this.dismissedDoneIds.clear()
+    this.lastSessionId = null
   }
 
   private pruneExpired(now: number): boolean {
-    const before = this.entries.length
-    this.entries = this.entries.filter((entry) => {
-      if (entry.phase === 'celebrating') return now - entry.phaseChangedAt < this.celebrateMs
-      if (entry.phase === 'exiting') return now - entry.phaseChangedAt < this.exitMs
-      return true
-    })
-    return this.entries.length !== before
+    const kept: SubagentPetEntry[] = []
+    let removed = false
+    for (const entry of this.entries) {
+      const expired = entry.phase === 'celebrating'
+        ? now - entry.phaseChangedAt >= this.celebrateMs
+        : entry.phase === 'exiting'
+          ? now - entry.phaseChangedAt >= this.exitMs
+          : false
+      if (!expired) {
+        kept.push(entry)
+        continue
+      }
+      removed = true
+      // 庆祝完成的子代理记住其 id，避免下一次 sync 将其当作新子代理“诈尸复活”
+      if (entry.phase === 'celebrating' || entry.status === 'done') {
+        this.dismissedDoneIds.add(entry.id)
+      }
+    }
+    if (removed) this.entries = kept
+    return removed
   }
 
   private computeNextDeadline(): number | null {

@@ -7,6 +7,7 @@ import type {
   ModelProviderGroup,
   ModelSelectionProjection,
   ModelSelectionState,
+  ReasoningEffortTier,
   RemoteService,
   SessionListState,
   SessionProjectionMap,
@@ -19,10 +20,10 @@ import type {
   SubagentCatalogItem,
   SubagentPetInput,
   TeamTaskView,
-  ReasoningEffortTier,
 } from '../../shared/types'
 import { tierForEffort } from '../theme/neon-controller'
 import { variantForId } from '../pet/subagent-squad'
+import { bindOptionalService } from './inject'
 import { Store } from './store'
 
 /** 推理滑块使用的模型档位视图。 */
@@ -72,7 +73,7 @@ export interface SessionBridgeState {
   turnDraft: string
 }
 
-const EMPTY_EFFORT: EffortView = {
+export const EMPTY_EFFORT: EffortView = {
   supported: false,
   provider: null,
   model: null,
@@ -84,6 +85,11 @@ const EMPTY_EFFORT: EffortView = {
   label: 'Standard',
 }
 
+interface StatusServiceLike {
+  getSnapshot?: () => SessionStatusSnapshot
+  subscribe?: (listener: () => void) => (() => void) | void
+}
+
 function getService<T>(ctx: DshClientContext, name: string): T | undefined {
   try {
     return ctx.get?.<T>(name)
@@ -92,7 +98,7 @@ function getService<T>(ctx: DshClientContext, name: string): T | undefined {
   }
 }
 
-function readStatusEntry(
+export function readStatusEntry(
   statuses: SessionStatusSnapshot | undefined,
   sessionId: string | null,
 ): SessionStatusEntry | undefined {
@@ -147,10 +153,59 @@ function matchTaskForChild(
   return matches.find(task => task.status !== 'completed') ?? matches[0] ?? null
 }
 
-function pickSelection(projection: ModelSelectionProjection | null): ModelSelectionState | null {
+export function pickSelection(projection: ModelSelectionProjection | null | undefined): ModelSelectionState | null {
   if (!projection) return null
   const candidate = projection.next ?? projection.lastUsed ?? null
   return candidate && typeof candidate === 'object' ? candidate : null
+}
+
+/** 合并多个来源的模型目录分组（优先取第一个非空）。 */
+export function pickModelGroups(
+  ...sources: Array<readonly ModelProviderGroup[] | undefined | null>
+): readonly ModelProviderGroup[] {
+  for (const source of sources) {
+    if (Array.isArray(source) && source.length > 0) return source
+  }
+  return []
+}
+
+/**
+ * 纯函数：由当前选择与模型目录分组解析推理档位视图。
+ * 同时用于主会话（SessionBridge）与各会话独立实例（推理滑块）。
+ */
+export function resolveEffortView(options: {
+  selection: ModelSelectionState | null | undefined
+  groups: readonly ModelProviderGroup[]
+}): EffortView {
+  const selection = options.selection
+  if (!selection) return { ...EMPTY_EFFORT }
+  const provider = selection.provider ?? selection.providerId ?? null
+  const modelId = selection.model ?? selection.modelId ?? null
+  if (!provider || !modelId) return { ...EMPTY_EFFORT }
+  const model = options.groups
+    .find(group => group.id === provider)
+    ?.models.find(item => item.id === modelId)
+  const reasoning = model?.reasoning
+  const efforts = Array.isArray(reasoning?.efforts)
+    ? reasoning.efforts.map(level => ({ id: level.id, name: level.name || level.id, description: level.description }))
+    : []
+  const defaultEffort = reasoning?.defaultEffort ?? null
+  const effortId = selection.reasoningEffort ?? selection.effort ?? defaultEffort ?? (efforts[0]?.id ?? null)
+  const effortIds = efforts.map(item => item.id)
+  const tier = tierForEffort(effortId, effortIds)
+  const supported = efforts.length >= 2
+  const label = efforts.find(item => item.id === effortId)?.name ?? effortId ?? 'Standard'
+  return {
+    supported,
+    provider,
+    model: modelId,
+    modelName: model?.name ?? selection.modelName ?? modelId,
+    effortId,
+    defaultEffort,
+    efforts,
+    tier,
+    label: supported ? label : 'Standard',
+  }
 }
 
 function readProjections(
@@ -163,9 +218,19 @@ function readProjections(
   return (snap?.values as SessionProjectionMap | undefined) ?? null
 }
 
+function findMainViewId(list: SessionListState | null): string | null {
+  const byId = list?.byId ?? {}
+  return Object.values(byId).find(row => ((row?.retainedBy?.mainView ?? 0) > 0))?.id ?? null
+}
+
 /**
- * DSH 客户端服务桥：把 sessions / modelDirectories / remote / sidebarRight 等
- * 可选服务归一化为一个可订阅的只读快照，所有读取均为防御性（缺服务不崩）。
+ * DSH 客户端服务桥：把 sessions / modelDirectories / remote / sidebarRight / sessionStatus 等
+ * 可选服务动态绑定并归一化为可订阅只读快照。
+ *
+ * - 通过 `ctx.inject([service])` 等待非 immediately 服务挂载（stage-one 启动竞态安全），
+ *   无 `ctx.inject` 的最小测试桩退回同步 `ctx.get`；
+ * - 主视图会话由 sidebarRight.mounted / retainedBy.mainView / 显式主视图上报决定，
+ *   子代理或侧栏子会话不能覆盖 `activeSessionId`。
  */
 export class SessionBridge {
   readonly store: Store<SessionBridgeState> = new Store<SessionBridgeState>({
@@ -188,7 +253,6 @@ export class SessionBridge {
   private sessions: SessionsService | undefined
   private modelDirectories: ModelDirectoriesService | undefined
   private remote: RemoteService | undefined
-  private sidebarRight: SidebarRightService | undefined
   private statuses: SessionStatusSnapshot | undefined
 
   private explicitActiveId: string | null = null
@@ -196,89 +260,24 @@ export class SessionBridge {
   private remoteRunning = new Map<string, boolean>()
   private signals = new Map<string, LiveSessionSignal>()
   private errorTick = 0
+  private lastErrorSessionId: string | null = null
   private directory: ModelDirectoryHandle | null = null
   private directorySessionId: string | null = null
   private unsubscribeDirectory: (() => void) | null = null
   private cleanups: Array<() => void> = []
+  private started = false
   private disposed = false
 
   constructor(private readonly ctx: DshClientContext) {}
 
   start(): void {
-    if (this.disposed) return
-    this.sessions = getService<SessionsService>(this.ctx, 'sessions')
-    this.modelDirectories = getService<ModelDirectoriesService>(this.ctx, 'modelDirectories')
-    this.remote = getService<RemoteService>(this.ctx, 'remote')
-    this.sidebarRight = getService<SidebarRightService>(this.ctx, 'sidebarRight')
-
-    const statusService =
-      getService<{ getSnapshot?: () => SessionStatusSnapshot; subscribe?: (fn: () => void) => () => void }>(
-        this.ctx,
-        'uiSession:sessionStatus',
-      ) ??
-      getService<{ sessionStatus?: { getSnapshot?: () => SessionStatusSnapshot; subscribe?: (fn: () => void) => () => void } }>(
-        this.ctx,
-        'uiSession',
-      )?.sessionStatus
-    if (statusService && typeof statusService.getSnapshot === 'function') {
-      const read = (): void => {
-        try {
-          this.statuses = statusService.getSnapshot?.()
-        } catch {
-          // ignore
-        }
-        this.recompute()
-      }
-      read()
-      if (typeof statusService.subscribe === 'function') {
-        this.cleanups.push(this.safeSubscribe(statusService.subscribe.bind(statusService), read) ?? (() => {}))
-      }
-    }
-
-    // sessions.list（DSH 0.4）或旧脚手架 getState
-    const listSource = this.sessions?.list
-    if (listSource && typeof listSource.getSnapshot === 'function' && typeof listSource.subscribe === 'function') {
-      this.cleanups.push(this.safeSubscribe(listSource.subscribe.bind(listSource), () => this.recompute()) ?? (() => {}))
-    } else if (this.sessions && typeof this.sessions.subscribe === 'function') {
-      this.cleanups.push(this.safeSubscribe(this.sessions.subscribe.bind(this.sessions), () => this.recompute()) ?? (() => {}))
-    }
-
-    const mounted = this.sidebarRight?.mounted
-    if (mounted && typeof mounted.getSnapshot === 'function' && typeof mounted.subscribe === 'function') {
-      this.cleanups.push(this.safeSubscribe(mounted.subscribe.bind(mounted), () => {
-        try {
-          this.sidebarMountedId = mounted.getSnapshot()
-        } catch {
-          this.sidebarMountedId = undefined
-        }
-        this.recompute()
-      }) ?? (() => {}))
-    }
-
-    // remote 事件：运行状态与错误（DSH 真实事件名）
-    const offStatus = this.remote?.$on?.('api-session/status', (sessionId, running) => {
-      if (typeof sessionId !== 'string') return
-      this.remoteRunning.set(sessionId, running === true)
-      this.recompute()
-    })
-    if (typeof offStatus === 'function') this.cleanups.push(offStatus)
-    const offError = this.remote?.$on?.('api-session/error', (sessionId) => {
-      if (typeof sessionId === 'string') {
-        this.lastErrorSessionId = sessionId
-      }
-      this.errorTick += 1
-      this.recompute()
-    })
-    if (typeof offError === 'function') this.cleanups.push(offError)
-
-    // 模型目录共享快照（可选）
-    try {
-      const catalogOff = this.modelDirectories?.catalogState?.subscribe?.(() => this.recompute())
-      if (typeof catalogOff === 'function') this.cleanups.push(catalogOff)
-    } catch {
-      // ignore
-    }
-
+    if (this.disposed || this.started) return
+    this.started = true
+    this.bindStatusService()
+    this.bindSessionsService()
+    this.bindModelDirectoriesService()
+    this.bindRemoteService()
+    this.bindSidebarRightService()
     this.recompute()
   }
 
@@ -299,7 +298,193 @@ export class SessionBridge {
     this.remoteRunning.clear()
   }
 
-  private lastErrorSessionId: string | null = null
+  // ---------------------------------------------------------------------------
+  // 可选服务动态绑定
+  // ---------------------------------------------------------------------------
+
+  private bindStatusService(): void {
+    // Cordis 服务名优先；最小测试桩/旧组合回退 uiSession.sessionStatus
+    const resolveStatus = (ctx: DshClientContext): StatusServiceLike | undefined =>
+      getService<StatusServiceLike>(ctx, 'uiSession:sessionStatus') ??
+      getService<{ sessionStatus?: StatusServiceLike }>(ctx, 'uiSession')?.sessionStatus
+
+    const dispose = bindOptionalService<StatusServiceLike>(
+      this.ctx,
+      'uiSession:sessionStatus',
+      (service) => {
+        const read = (): void => {
+          try {
+            this.statuses = service.getSnapshot?.()
+          } catch {
+            // ignore
+          }
+          this.recompute()
+        }
+        read()
+        let off: (() => void) | undefined
+        if (typeof service.subscribe === 'function') {
+          off = this.safeSubscribe(service.subscribe.bind(service), read) ?? undefined
+        }
+        return () => {
+          try {
+            off?.()
+          } catch {
+            // ignore
+          }
+          this.statuses = undefined
+          this.recompute()
+        }
+      },
+      resolveStatus,
+    )
+    this.cleanups.push(dispose)
+  }
+
+  private bindSessionsService(): void {
+    const dispose = bindOptionalService<SessionsService>(this.ctx, 'sessions', (service) => {
+      this.sessions = service
+      const offs: Array<() => void> = []
+      // sessions.list（DSH 0.4 ObservableSnapshot）或旧脚手架 subscribe()
+      const listSource = service.list
+      if (listSource && typeof listSource.getSnapshot === 'function' && typeof listSource.subscribe === 'function') {
+        const off = this.safeSubscribe(listSource.subscribe.bind(listSource), () => this.recompute())
+        if (off) offs.push(off)
+      } else if (typeof service.subscribe === 'function') {
+        const off = this.safeSubscribe(service.subscribe.bind(service), () => this.recompute())
+        if (off) offs.push(off)
+      }
+      this.recompute()
+      return () => {
+        for (const off of offs) {
+          try {
+            off()
+          } catch {
+            // ignore
+          }
+        }
+        this.sessions = undefined
+        this.recompute()
+      }
+    })
+    this.cleanups.push(dispose)
+  }
+
+  private bindModelDirectoriesService(): void {
+    const dispose = bindOptionalService<ModelDirectoriesService>(this.ctx, 'modelDirectories', (service) => {
+      this.modelDirectories = service
+      let off: (() => void) | undefined
+      try {
+        const result = service.catalogState?.subscribe?.(() => this.recompute())
+        if (typeof result === 'function') off = result
+      } catch {
+        off = undefined
+      }
+      this.recompute()
+      return () => {
+        try {
+          off?.()
+        } catch {
+          // ignore
+        }
+        this.unsubscribeDirectory?.()
+        this.unsubscribeDirectory = null
+        this.directory = null
+        this.directorySessionId = null
+        this.modelDirectories = undefined
+        this.recompute()
+      }
+    })
+    this.cleanups.push(dispose)
+  }
+
+  private bindRemoteService(): void {
+    const dispose = bindOptionalService<RemoteService>(this.ctx, 'remote', (service) => {
+      this.remote = service
+      const offs: Array<() => void> = []
+      try {
+        const offStatus = service.$on?.('api-session/status', (sessionId, running) => {
+          if (typeof sessionId !== 'string') return
+          this.remoteRunning.set(sessionId, running === true)
+          this.recompute()
+        })
+        if (typeof offStatus === 'function') offs.push(offStatus)
+      } catch {
+        // ignore
+      }
+      try {
+        const offError = service.$on?.('api-session/error', (sessionId) => {
+          if (typeof sessionId === 'string') this.lastErrorSessionId = sessionId
+          this.errorTick += 1
+          this.recompute()
+        })
+        if (typeof offError === 'function') offs.push(offError)
+      } catch {
+        // ignore
+      }
+      this.recompute()
+      return () => {
+        for (const off of offs) {
+          try {
+            off()
+          } catch {
+            // ignore
+          }
+        }
+        this.remote = undefined
+        this.recompute()
+      }
+    })
+    this.cleanups.push(dispose)
+  }
+
+  private bindSidebarRightService(): void {
+    const dispose = bindOptionalService<SidebarRightService>(this.ctx, 'sidebarRight', (service) => {
+      const offs: Array<() => void> = []
+      const mounted = service.mounted
+      const readMounted = (): void => {
+        try {
+          const next = mounted?.getSnapshot?.()
+          this.sidebarMountedId = typeof next === 'string' && next.length > 0 ? next : undefined
+        } catch {
+          this.sidebarMountedId = undefined
+        }
+      }
+      // 启动时立即读取当前主视图会话，避免首帧在侧栏子会话挂载时被劫持
+      if (mounted && typeof mounted.getSnapshot === 'function') {
+        readMounted()
+        if (this.explicitActiveId && this.sidebarMountedId && this.explicitActiveId !== this.sidebarMountedId) {
+          this.explicitActiveId = null
+        }
+        if (typeof mounted.subscribe === 'function') {
+          const off = this.safeSubscribe(mounted.subscribe.bind(mounted), () => {
+            readMounted()
+            if (this.explicitActiveId && this.sidebarMountedId && this.explicitActiveId !== this.sidebarMountedId) {
+              this.explicitActiveId = null
+            }
+            this.recompute()
+          })
+          if (off) offs.push(off)
+        }
+      }
+      this.recompute()
+      return () => {
+        for (const off of offs) {
+          try {
+            off()
+          } catch {
+            // ignore
+          }
+        }
+        this.sidebarMountedId = undefined
+        this.recompute()
+      }
+    })
+    this.cleanups.push(dispose)
+  }
+
+  // ---------------------------------------------------------------------------
+  // 只读查询
+  // ---------------------------------------------------------------------------
 
   getErrorTick(): number {
     return this.errorTick
@@ -317,8 +502,71 @@ export class SessionBridge {
     return this.store.getSnapshot().activeSessionId
   }
 
+  getDirectory(): ModelDirectoryHandle | null {
+    return this.directory
+  }
+
+  getSessionsService(): SessionsService | undefined {
+    return this.sessions
+  }
+
+  getRemoteService(): RemoteService | undefined {
+    return this.remote
+  }
+
+  getModelDirectoriesService(): ModelDirectoriesService | undefined {
+    return this.modelDirectories
+  }
+
+  /** 共享模型目录分组（用于推理滑块在单会话目录缺 groups 时兜底）。 */
+  getCatalogGroups(): readonly ModelProviderGroup[] {
+    try {
+      const catalog = this.modelDirectories?.catalogState?.getSnapshot?.()
+      return Array.isArray(catalog?.value?.groups) ? catalog.value.groups : []
+    } catch {
+      return []
+    }
+  }
+
+  /** 读取任一会话的投影值（不限于当前激活会话）。 */
+  getSessionProjection<T = unknown>(sessionId: string | null | undefined, key: string): T | undefined {
+    if (!sessionId) return undefined
+    const projections = readProjections(this.readListState(), sessionId)
+    return projections ? (projections[key] as T | undefined) : undefined
+  }
+
+  /** 判断某个会话是否属于子代理/侧栏子会话（不覆盖主视图 activeSessionId）。 */
+  isSubagentSession(sessionId: string | null | undefined): boolean {
+    if (!sessionId) return false
+    const list = this.readListState()
+    const row = list?.byId?.[sessionId]
+    if (row && (row.origin === 'subagent' || row.parentId)) return true
+    if (this.signals.get(sessionId)?.isSubagent === true) return true
+    try {
+      if (this.sessions?.subagentAddress?.(sessionId)) return true
+    } catch {
+      // ignore
+    }
+    return this.getActiveSessionId() === sessionId && this.store.getSnapshot().isSubagent
+  }
+
+  /**
+   * 主视图组件上报当前会话；子代理会话或已知主视图不一致时忽略，
+   * 避免侧栏子会话 composer 覆盖根会话状态。
+   */
   setActiveSessionId(sessionId: string | null | undefined): void {
     const next = typeof sessionId === 'string' && sessionId.length > 0 ? sessionId : null
+    if (next === null) {
+      if (this.explicitActiveId === null) return
+      this.explicitActiveId = null
+      this.recompute()
+      return
+    }
+    if (this.isSubagentSessionInternal(next)) return
+    const list = this.readListState()
+    const mainViewId = findMainViewId(list)
+    if (this.sidebarMountedId && this.sidebarMountedId !== next) return
+    if (mainViewId && mainViewId !== next) return
     if (this.explicitActiveId === next) return
     this.explicitActiveId = next
     this.recompute()
@@ -340,6 +588,7 @@ export class SessionBridge {
     }
     this.signals.set(sessionId, next)
     if (this.getActiveSessionId() === sessionId) this.recompute()
+    // 子会话信号只影响其自身标记，不影响主视图；无需广播重算
   }
 
   clearSessionSignal(sessionId: string | null | undefined): void {
@@ -348,18 +597,9 @@ export class SessionBridge {
     if (this.getActiveSessionId() === sessionId) this.recompute()
   }
 
-  /** 当前已绑定的 ModelDirectory（供推理滑块提交使用）。 */
-  getDirectory(): ModelDirectoryHandle | null {
-    return this.directory
-  }
-
-  getSessionsService(): SessionsService | undefined {
-    return this.sessions
-  }
-
-  getRemoteService(): RemoteService | undefined {
-    return this.remote
-  }
+  // ---------------------------------------------------------------------------
+  // 内部实现
+  // ---------------------------------------------------------------------------
 
   private safeSubscribe(subscribe: (fn: () => void) => unknown, listener: () => void): (() => void) | null {
     try {
@@ -383,6 +623,19 @@ export class SessionBridge {
       return null
     }
     return null
+  }
+
+  private isSubagentSessionInternal(sessionId: string): boolean {
+    const list = this.readListState()
+    const row = list?.byId?.[sessionId]
+    if (row && (row.origin === 'subagent' || row.parentId)) return true
+    if (this.signals.get(sessionId)?.isSubagent === true) return true
+    try {
+      if (this.sessions?.subagentAddress?.(sessionId)) return true
+    } catch {
+      // ignore
+    }
+    return false
   }
 
   private bindDirectory(sessionId: string | null): void {
@@ -412,16 +665,13 @@ export class SessionBridge {
         // ignore
       }
     } catch {
-      // 会话尚未建立 scope/binding 时 directoryFor 会抛错，下次变化再重试
       this.directory = null
     }
   }
 
   private resolveActiveId(list: SessionListState | null): string | null {
     const byId = list?.byId ?? {}
-    const mainViewId = Object.values(byId).find(
-      row => ((row?.retainedBy?.mainView ?? 0) > 0),
-    )?.id ?? null
+    const mainViewId = findMainViewId(list)
     const legacy = list as (SessionListState & { activeId?: string | null; currentId?: string | null; selectedId?: string | null }) | null
     const legacyActive = legacy?.activeId ?? legacy?.currentId ?? legacy?.selectedId ?? null
     let legacyServiceActive: string | null = null
@@ -431,9 +681,12 @@ export class SessionBridge {
     } catch {
       legacyServiceActive = null
     }
+    // 主视图优先：侧栏 mounted / retainedBy.mainView 都指向主视图会话
     if (this.sidebarMountedId) return this.sidebarMountedId
-    if (this.explicitActiveId) return this.explicitActiveId
     if (mainViewId) return mainViewId
+    if (this.explicitActiveId && !this.isSubagentSessionInternal(this.explicitActiveId)) {
+      return this.explicitActiveId
+    }
     if (legacyActive) return legacyActive
     if (legacyServiceActive) return legacyServiceActive
     const roots = Object.values(byId).filter(row => row && row.origin !== 'subagent' && !row.parentId)
@@ -444,53 +697,16 @@ export class SessionBridge {
   }
 
   private resolveEffort(
-    _sessionId: string | null,
     projection: ModelSelectionProjection | null,
   ): EffortView {
     const dirState: ModelDirectoryState | undefined = this.directory?.store?.getSnapshot?.()
     const selection = dirState?.current ?? pickSelection(projection)
-    let groups: readonly ModelProviderGroup[] = dirState?.groups ?? []
-    if (groups.length === 0) {
-      try {
-        const catalog = this.modelDirectories?.catalogState?.getSnapshot?.()
-        groups = catalog?.value?.groups ?? []
-      } catch {
-        groups = []
-      }
-      if (groups.length === 0) {
-        groups = this.directory?.catalogState?.groups ?? []
-      }
-    }
-    if (!selection) {
-      return { ...EMPTY_EFFORT }
-    }
-    const provider = selection.provider ?? selection.providerId ?? null
-    const modelId = selection.model ?? selection.modelId ?? null
-    if (!provider || !modelId) return { ...EMPTY_EFFORT }
-    const model = groups
-      .find(group => group.id === provider)
-      ?.models.find(item => item.id === modelId)
-    const reasoning = model?.reasoning
-    const efforts = Array.isArray(reasoning?.efforts)
-      ? reasoning.efforts.map(level => ({ id: level.id, name: level.name || level.id, description: level.description }))
-      : []
-    const defaultEffort = reasoning?.defaultEffort ?? null
-    const effortId = selection.reasoningEffort ?? selection.effort ?? defaultEffort ?? (efforts[0]?.id ?? null)
-    const effortIds = efforts.map(item => item.id)
-    const tier = tierForEffort(effortId, effortIds)
-    const supported = efforts.length >= 2
-    const label = efforts.find(item => item.id === effortId)?.name ?? effortId ?? 'Standard'
-    return {
-      supported,
-      provider,
-      model: modelId,
-      modelName: model?.name ?? selection.modelName ?? modelId,
-      effortId,
-      defaultEffort,
-      efforts,
-      tier,
-      label: supported ? label : label === 'Standard' ? 'Standard' : label,
-    }
+    const groups = pickModelGroups(
+      dirState?.groups,
+      this.getCatalogGroups(),
+      this.directory?.catalogState?.groups,
+    )
+    return resolveEffortView({ selection, groups })
   }
 
   private resolveTeam(projection: ModelSelectionProjection | null, sessionId: string | null): { team: TeamView; projection: ModelSelectionProjection | null } {
@@ -586,7 +802,7 @@ export class SessionBridge {
       (sessionId ? summary?.origin === 'subagent' : false)
     const rawSelection = (projections?.modelSelection as ModelSelectionProjection | undefined) ?? null
     const { team, projection: modelSelection } = this.resolveTeam(rawSelection, sessionId)
-    const effort = this.resolveEffort(sessionId, modelSelection)
+    const effort = this.resolveEffort(modelSelection)
     const subagents = this.resolveSubagents(list, sessionId, team.tasks)
 
     const turnOutline = projections?.turnOutline

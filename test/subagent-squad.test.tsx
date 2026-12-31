@@ -98,6 +98,56 @@ describe('Subagent 编队状态机（SubagentSquadManager）', () => {
     manager.dispose()
   })
 
+  it('P1-2：庆祝移除后重复 sync 不再复活；初始历史 done 不生成；同 id 变 running 可重新出现', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-01-01T00:00:00Z'))
+    const manager = new SubagentSquadManager()
+
+    // 初始加载时已是 done 的历史子代理不生成子宠物
+    const historical = manager.sync([makeInput('a', { status: 'done' }), makeInput('b', { status: 'done' })])
+    expect(historical.entries).toHaveLength(0)
+    expect(manager.sync([makeInput('a', { status: 'done' }), makeInput('b', { status: 'done' })]).entries).toHaveLength(0)
+
+    // 同一子代理重新变为 running → 允许重新出现
+    const revived = manager.sync([makeInput('a', { status: 'running' })])
+    expect(revived.entries.map(entry => entry.id)).toEqual(['a'])
+    expect(revived.entries[0]!.phase).toBe('active')
+
+    // 完成后进入庆祝，3000ms 移除
+    manager.sync([makeInput('a', { status: 'done' })])
+    expect(manager.getSnapshot().entries[0]!.phase).toBe('celebrating')
+    vi.advanceTimersByTime(3000)
+    expect(manager.getSnapshot().entries).toHaveLength(0)
+
+    // 真实 DSH 的 subagentCatalog 会长期保留已完成子代理：后续反复 sync 不得再“诈尸”入场
+    expect(manager.sync([makeInput('a', { status: 'done' })]).entries).toHaveLength(0)
+    expect(manager.sync([makeInput('a', { status: 'done' })]).entries).toHaveLength(0)
+    expect(manager.getSnapshot().entries).toHaveLength(0)
+
+    // 同 id 再次变为 running → 重新出现
+    const again = manager.sync([makeInput('a', { status: 'running' })])
+    expect(again.entries.map(entry => entry.id)).toEqual(['a'])
+    expect(again.entries[0]!.phase).toBe('active')
+    manager.dispose()
+  })
+
+  it('P1-2：切换会话时清空已退场记忆与旧编队', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-01-01T00:00:00Z'))
+    const manager = new SubagentSquadManager()
+    manager.sync([makeInput('a')], { sessionId: 's1' })
+    manager.sync([makeInput('a', { status: 'done' })], { sessionId: 's1' })
+    vi.advanceTimersByTime(3000)
+    expect(manager.getSnapshot().entries).toHaveLength(0)
+
+    // 切到新会话：旧编队清空、dismissed 清空；即使同 id 在新会话里 running 也能正常入场
+    manager.sync([makeInput('b')], { sessionId: 's2' })
+    expect(manager.getSnapshot().entries.map(entry => entry.id)).toEqual(['b'])
+    const switched = manager.sync([makeInput('a')], { sessionId: 's1' })
+    expect(switched.entries.map(entry => entry.id)).toEqual(['a'])
+    manager.dispose()
+  })
+
   it('仅切换 Team 开关（输入列表不变）也会发布新快照', () => {
     vi.useFakeTimers()
     const manager = new SubagentSquadManager()
@@ -147,6 +197,7 @@ interface SquadUiOptions {
   teamEnabled?: boolean
   parentId?: string
   childIds?: string[]
+  completedIds?: string[]
   extraCatalog?: Array<{ id: string; mode: string; name?: string; label?: string }>
   openImpl?: 'openResource' | 'open'
 }
@@ -166,8 +217,11 @@ function setupSquadUi(options: SquadUiOptions = {}) {
   const byId: Record<string, Record<string, unknown>> = {
     [parentId]: { id: parentId, running: false, origin: 'root', retainedBy: { mainView: 1 } },
   }
+  const completedIds = new Set(options.completedIds ?? [])
   for (const id of childIds) {
-    byId[id] = { id, running: true, origin: 'subagent' }
+    byId[id] = completedIds.has(id)
+      ? { id, running: false, origin: 'subagent', projectionValues: { subagentTiming: { lastTurnCompleted: true } } }
+      : { id, running: true, origin: 'subagent' }
   }
   const tasks = teamEnabled
     ? [
@@ -325,6 +379,31 @@ describe('Subagent 子宠物编队 UI（队长皇冠 / 任务气泡 / 3s 淡出 
     // child-5 与 child-1 都已移除：剩 4 只，不再溢出
     expect(screen.getAllByTestId('ngp-mini-pet')).toHaveLength(4)
     expect(screen.queryByTestId('ngp-overflow-badge')).toBeNull()
+
+    // P1-2：subagentCatalog 仍保留已完成 child-1 / child-5；后续任何 store 同步都不得复活它们
+    h.completeChild('child-1')
+    h.completeChild('child-5')
+    expect(screen.queryAllByTestId('ngp-mini-pet').find(el => el.dataset.childId === 'child-1')).toBeUndefined()
+    expect(screen.queryAllByTestId('ngp-overflow-badge')).toHaveLength(0)
+    expect(screen.getAllByTestId('ngp-mini-pet')).toHaveLength(4)
+    h.ctx.dispose()
+  })
+
+  it('P1-2：初始加载时已是 done 的历史子代理不生成入场子宠物', () => {
+    const h = setupSquadUi({
+      teamEnabled: true,
+      childIds: ['hist-1', 'child-2'],
+      completedIds: ['hist-1'],
+    })
+    const minis = screen.getAllByTestId('ngp-mini-pet')
+    expect(minis).toHaveLength(1)
+    expect(minis[0]!.dataset.childId).toBe('child-2')
+    expect(minis[0]!.dataset.phase).toBe('active')
+    expect(screen.queryAllByTestId('ngp-mini-pet').find(el => el.dataset.childId === 'hist-1')).toBeUndefined()
+    // 再次同步（历史 done 仍留在 catalog）也不会凭空出现
+    h.completeChild('hist-1')
+    expect(screen.getAllByTestId('ngp-mini-pet')).toHaveLength(1)
+    expect(screen.queryAllByTestId('ngp-mini-pet').find(el => el.dataset.childId === 'hist-1')).toBeUndefined()
     h.ctx.dispose()
   })
 

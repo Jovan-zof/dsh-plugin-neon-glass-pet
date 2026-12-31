@@ -9,6 +9,7 @@ import type {
   ThemeSnapshot,
 } from '../../shared/types'
 import type { PreferencesStore } from '../runtime/preferences'
+import { bindOptionalService } from '../runtime/inject'
 import { Store } from '../runtime/store'
 
 export interface GlassState {
@@ -108,25 +109,43 @@ export class GlassController {
 
   start(): void {
     if (this.disposed) return
-    try {
-      this.themeService = this.ctx.get?.<ThemeService>('theme')
-    } catch {
-      this.themeService = undefined
-    }
-    this.readTheme()
-    const onTheme = (): void => {
-      this.readTheme()
+    // 可选主题服务：immediately 阶段可能尚未挂载，动态绑定并在服务变化时重新读取
+    this.cleanups.push(
+      bindOptionalService<ThemeService>(this.ctx, 'theme', (service) => {
+        this.themeService = service
+        this.readTheme()
+        this.refresh()
+        let offService: (() => void) | undefined
+        const onServiceChange = (): void => {
+          this.readTheme()
+          this.refresh()
+        }
+        try {
+          const off = service.onChange?.(onServiceChange) ?? service.subscribe?.(onServiceChange) ?? undefined
+          if (typeof off === 'function') offService = off
+        } catch {
+          offService = undefined
+        }
+        return () => {
+          try {
+            offService?.()
+          } catch {
+            // ignore
+          }
+          this.themeService = undefined
+          this.readTheme()
+          this.refresh()
+        }
+      }),
+    )
+    // DSH 通过 ctx 事件广播 theme/change（直接消费事件携带的 snapshot，不依赖再读 getTheme）
+    const onTheme = (snapshot?: ThemeSnapshot): void => {
+      if (snapshot && typeof snapshot === 'object') this.applyThemeSnapshot(snapshot)
+      else this.readTheme()
       this.refresh()
     }
-    // DSH 通过 ctx 事件广播 theme/change；同时兼容主题服务的订阅接口
     try {
-      const off = this.ctx.on?.('theme/change', onTheme)
-      if (typeof off === 'function') this.cleanups.push(off)
-    } catch {
-      // ignore
-    }
-    try {
-      const off = this.themeService?.onChange?.(onTheme) ?? this.themeService?.subscribe?.(onTheme) ?? undefined
+      const off = this.ctx.on?.('theme/change', onTheme as (...args: unknown[]) => void)
       if (typeof off === 'function') this.cleanups.push(off)
     } catch {
       // ignore
@@ -202,6 +221,12 @@ export class GlassController {
     } catch {
       this.themeScheme = null
     }
+  }
+
+  /** 直接消费 theme/change 事件携带的 snapshot（主题服务晚到或缺失时仍可正确跟随）。 */
+  private applyThemeSnapshot(snapshot: ThemeSnapshot): void {
+    const scheme = snapshot.active?.colorScheme ?? snapshot.colorScheme
+    if (scheme === 'dark' || scheme === 'light') this.themeScheme = scheme
   }
 
   private resolveScheme(): ColorScheme {

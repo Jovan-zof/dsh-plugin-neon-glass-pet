@@ -1,5 +1,5 @@
 import * as React from 'react'
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type {
   ModelDirectoryState,
@@ -90,15 +90,24 @@ function createEnv(options: EnvOptions = {}) {
   })
   const listState = createObservable<SessionListState>(makeList())
 
-  const directorySelect = vi.fn(async (selection: { provider: string; model: string; reasoningEffort?: string }) => {
+  const updateSelection = (selection: ModelSelectionState): void => {
     const next: ModelSelectionState = { ...selection }
     directoryState.set({ ...directoryState.getSnapshot(), current: next })
     listState.set(makeList(next))
+  }
+  const directorySelect = vi.fn(async (
+    selection: { provider: string; model: string; reasoningEffort?: string },
+  ): Promise<{ ok: boolean; value?: undefined; error?: unknown }> => {
+    updateSelection(selection)
     return { ok: true, value: undefined }
   })
 
-  const sessionSelectModel = vi.fn(async (req: Record<string, unknown>) => ({ ok: true, value: { selected: req } }))
-  const subagentSelectModel = vi.fn(async (req: Record<string, unknown>) => ({ ok: true, value: { selected: req } }))
+  const sessionSelectModel = vi.fn(async (
+    req: Record<string, unknown>,
+  ): Promise<{ ok: boolean; value?: unknown; error?: unknown }> => ({ ok: true, value: { selected: req } }))
+  const subagentSelectModel = vi.fn(async (
+    req: Record<string, unknown>,
+  ): Promise<{ ok: boolean; value?: unknown; error?: unknown }> => ({ ok: true, value: { selected: req } }))
   const agentTeamsSetEnabled = vi.fn(async (sessionId: string, enabled: boolean) => {
     void sessionId
     void enabled
@@ -146,6 +155,7 @@ function createEnv(options: EnvOptions = {}) {
     ...harness,
     listState,
     directoryState,
+    updateSelection,
     directorySelect,
     sessionSelectModel,
     subagentSelectModel,
@@ -513,5 +523,413 @@ describe('顶栏外观快捷菜单（SkinHeaderMenu）', () => {
     fireEvent.keyDown(document, { key: 'Escape' })
     expect(screen.queryByTestId('ngp-header-menu')).toBeNull()
     env.ctx.dispose()
+  })
+})
+
+describe('推理提交失败与重试（P1-4）', () => {
+  it('directory.select 返回 ok:false：预览/霓虹回退并显示错误气泡，可重试同一档位', async () => {
+    const env = createEnv()
+    env.directorySelect.mockResolvedValueOnce({ ok: false, error: { code: 'err', message: 'boom' } })
+    const Slider = env.component('conversation.input.left', 'neon-glass-pet.effort-slider')
+    render(<Slider {...standardProps({ sessionId: 's1' })} />)
+    const input = screen.getByTestId('ngp-effort-range') as HTMLInputElement
+    fireEvent.input(input, { target: { value: '3' } })
+    expect(document.documentElement.getAttribute('data-ngp-neon-tier')).toBe('high')
+    fireEvent.pointerUp(input)
+    await flush()
+
+    expect(env.directorySelect).toHaveBeenCalledTimes(1)
+    expect(env.directorySelect).toHaveBeenLastCalledWith({
+      provider: 'deepseek',
+      model: 'reasoner',
+      reasoningEffort: 'high',
+    })
+    // 失败：滑块回退到生效档位 medium，霓虹回退，给出错误反馈
+    expect(input.value).toBe('2')
+    expect(document.documentElement.getAttribute('data-ngp-neon-tier')).toBe('medium')
+    expect(env.runtime.interaction.getSnapshot().effortPreviewTier).toBeNull()
+    expect(env.runtime.interaction.getSnapshot().bubble?.text).toContain('切换推理等级失败')
+
+    // 允许重试同一档位 high
+    fireEvent.input(input, { target: { value: '3' } })
+    fireEvent.pointerUp(input)
+    await flush()
+    expect(env.directorySelect).toHaveBeenCalledTimes(2)
+    expect(env.directorySelect).toHaveBeenLastCalledWith({
+      provider: 'deepseek',
+      model: 'reasoner',
+      reasoningEffort: 'high',
+    })
+    expect(input.value).toBe('3')
+    expect(document.documentElement.getAttribute('data-ngp-neon-tier')).toBe('high')
+    expect(env.sessionSelectModel).toHaveBeenCalledTimes(0)
+    env.ctx.dispose()
+  })
+
+  it('remote.session.selectModel 返回 ok:false：同样回退并可重试', async () => {
+    const env = createEnv({ directoryHasSelect: false })
+    env.sessionSelectModel.mockResolvedValueOnce({ ok: false, error: { code: 'err', message: 'boom' } })
+    const Slider = env.component('conversation.input.left', 'neon-glass-pet.effort-slider')
+    render(<Slider {...standardProps({ sessionId: 's1' })} />)
+    const input = screen.getByTestId('ngp-effort-range') as HTMLInputElement
+    fireEvent.input(input, { target: { value: '3' } })
+    fireEvent.pointerUp(input)
+    await flush()
+    expect(env.sessionSelectModel).toHaveBeenCalledTimes(1)
+    expect(input.value).toBe('2')
+    expect(document.documentElement.getAttribute('data-ngp-neon-tier')).toBe('medium')
+    expect(env.runtime.interaction.getSnapshot().bubble?.text).toContain('切换推理等级失败')
+
+    fireEvent.input(input, { target: { value: '3' } })
+    fireEvent.pointerUp(input)
+    await flush()
+    expect(env.sessionSelectModel).toHaveBeenCalledTimes(2)
+    expect(env.sessionSelectModel).toHaveBeenLastCalledWith({
+      sessionId: 's1',
+      provider: 'deepseek',
+      model: 'reasoner',
+      reasoningEffort: 'high',
+    })
+    env.ctx.dispose()
+  })
+
+  it('子会话 remote.subagents.selectModelByUser 返回 ok:false：同样回退并可重试', async () => {
+    const env = createEnv({ directoryHasSelect: false, subagent: true })
+    env.subagentSelectModel.mockResolvedValueOnce({ ok: false, error: { code: 'err' } })
+    const Slider = env.component('conversation.input.left', 'neon-glass-pet.effort-slider')
+    render(<Slider {...standardProps({ sessionId: 's1' })} />)
+    const input = screen.getByTestId('ngp-effort-range') as HTMLInputElement
+    fireEvent.input(input, { target: { value: '4' } })
+    fireEvent.pointerUp(input)
+    await flush()
+    expect(env.subagentSelectModel).toHaveBeenCalledTimes(1)
+    expect(input.value).toBe('2')
+    expect(env.runtime.interaction.getSnapshot().bubble?.text).toContain('切换推理等级失败')
+
+    fireEvent.input(input, { target: { value: '4' } })
+    fireEvent.pointerUp(input)
+    await flush()
+    expect(env.subagentSelectModel).toHaveBeenCalledTimes(2)
+    expect(env.subagentSelectModel).toHaveBeenLastCalledWith({
+      childSessionId: 's1',
+      provider: 'deepseek',
+      model: 'reasoner',
+      reasoningEffort: 'max',
+    })
+    env.ctx.dispose()
+  })
+})
+
+describe('Team 开关 modelSelection 加载守卫与多会话隔离（P3 / P1-3）', () => {
+  it('modelSelection 投影尚未加载（undefined）时禁用开关，不得无确认关闭', async () => {
+    const env = createEnv({ teamEnabled: true })
+    const Team = env.component('conversation.input.left', 'neon-glass-pet.team-switch')
+    render(
+      <Team
+        {...teamProps(
+          { enabled: true, tasks: [] },
+          undefined,
+          { subagent: null, running: false },
+          { byId: { s1: { origin: 'root' } } },
+        )}
+      />,
+    )
+    const button = screen.getByTestId('ngp-team-switch') as HTMLButtonElement
+    expect(button.dataset.modelKnown).toBe('false')
+    expect(button.disabled).toBe(true)
+    fireEvent.click(button)
+    await flush()
+    expect(env.agentTeamsSetEnabled).toHaveBeenCalledTimes(0)
+    expect(screen.queryByTestId('ngp-team-confirm')).toBeNull()
+    env.ctx.dispose()
+  })
+
+  it('bridge.isSubagent 仅对当前 activeSessionId 生效，不误锁其它会话的 Team 开关', () => {
+    const listState = createObservable<SessionListState>({
+      ids: ['c1', 's1'],
+      byId: {
+        c1: { id: 'c1', origin: 'subagent', parentId: 's1', running: false, retainedBy: { mainView: 1 } },
+        s1: { id: 's1', origin: 'root', running: false },
+      },
+      phase: 'ready',
+      projectionsBySession: {},
+    })
+    const env = createHarness({
+      services: {
+        sessions: { list: listState },
+        remote: {
+          agentTeams: { setEnabled: vi.fn(async () => ({ ok: true })) },
+          $on: () => () => {},
+        },
+      },
+    })
+    expect(env.runtime.bridge.getActiveSessionId()).toBe('c1')
+    expect(env.runtime.bridge.getSnapshot().isSubagent).toBe(true)
+    const Team = env.component('conversation.input.left', 'neon-glass-pet.team-switch')
+    const model = { lastUsed: null, next: null }
+    const otherView = render(
+      <Team
+        {...standardProps({
+          sessionId: 's1',
+          useProjection: teamProps({ enabled: false, tasks: [] }, model, {}, {}).useProjection,
+        })}
+      />,
+    )
+    const other = within(otherView.container).getByTestId('ngp-team-switch')
+    expect(other.dataset.locked).toBe('false')
+
+    const activeView = render(
+      <Team
+        {...standardProps({
+          sessionId: 'c1',
+          useProjection: teamProps({ enabled: false, tasks: [] }, model, {}, {}).useProjection,
+        })}
+      />,
+    )
+    const active = within(activeView.container).getByTestId('ngp-team-switch')
+    expect(active.dataset.locked).toBe('true')
+    expect(active.textContent).toContain('继承团队')
+    env.ctx.dispose()
+  })
+
+  it('侧栏子会话挂载 slider/team 不覆盖根 activeSessionId 与子宠物编队；根 Team 不被误锁；子会话提交走 subagents 且不影响根模型', async () => {
+    const rootSelection: ModelSelectionState = { provider: 'deepseek', model: 'reasoner', reasoningEffort: 'medium' }
+    const childSelection: ModelSelectionState = { provider: 'deepseek', model: 'reasoner', reasoningEffort: 'high' }
+    const rootDirState = createObservable<ModelDirectoryState>({ current: rootSelection, groups: GROUPS, status: 'ready', failures: [] })
+    const childDirState = createObservable<ModelDirectoryState>({ current: childSelection, groups: GROUPS, status: 'ready', failures: [] })
+
+    const makeScenarioList = (rootNext: ModelSelectionState, childNext: ModelSelectionState): SessionListState => ({
+      ids: ['s1', 'c1'],
+      byId: {
+        s1: { id: 's1', running: false, origin: 'root', retainedBy: { mainView: 1 } },
+        c1: { id: 'c1', running: true, origin: 'subagent', parentId: 's1' },
+      },
+      phase: 'ready',
+      projectionsBySession: {
+        s1: {
+          state: 'ready',
+          values: {
+            modelSelection: { lastUsed: null, next: rootNext },
+            agentTeam: { enabled: true, tasks: [] },
+            subagentCatalog: [{ id: 'c1', createdAt: 1, mode: 'continuable', name: 'scout-1', label: '探索' }],
+          },
+        },
+        c1: {
+          state: 'ready',
+          values: {
+            modelSelection: { lastUsed: null, next: childNext },
+            agentTeam: { enabled: true, tasks: [] },
+          },
+        },
+      },
+    })
+    const listState = createObservable<SessionListState>(makeScenarioList(rootSelection, childSelection))
+    const rootSelect = vi.fn(async (selection: { provider: string; model: string; reasoningEffort?: string }) => {
+      const next = { ...selection }
+      rootDirState.set({ ...rootDirState.getSnapshot(), current: next })
+      listState.set(makeScenarioList(next, childSelection))
+      return { ok: true, value: undefined }
+    })
+    const sessionSelectModel = vi.fn(async (req: Record<string, unknown>) => ({ ok: true, value: req }))
+    const subagentSelectModel = vi.fn(async (req: { childSessionId: string; provider: string; model: string; reasoningEffort?: string }) => {
+      const next: ModelSelectionState = { provider: req.provider, model: req.model, reasoningEffort: req.reasoningEffort }
+      childDirState.set({ ...childDirState.getSnapshot(), current: next })
+      listState.set(makeScenarioList(rootDirState.getSnapshot().current ?? rootSelection, next))
+      return { ok: true, value: req }
+    })
+    const sidebarMounted = createObservable<string | undefined>('s1')
+    const harness = createHarness({
+      services: {
+        sessions: { list: listState },
+        modelDirectories: {
+          directoryFor: (sessionId: string) => {
+            if (sessionId === 's1') {
+              return { store: rootDirState, select: rootSelect, load: async () => rootDirState.getSnapshot() }
+            }
+            if (sessionId === 'c1') {
+              // 子会话目录不提供 select → 提交回退 remote.subagents.selectModelByUser
+              return { store: childDirState, load: async () => childDirState.getSnapshot() }
+            }
+            return null
+          },
+        },
+        remote: {
+          session: { selectModel: sessionSelectModel },
+          subagents: { selectModelByUser: subagentSelectModel },
+          agentTeams: { setEnabled: vi.fn(async () => ({ ok: true })) },
+          $on: () => () => {},
+        },
+        sidebarRight: { mounted: sidebarMounted, openResource: vi.fn() },
+        uiSession: { sessionStatus: createObservable(new Map()) },
+      },
+    })
+    expect(harness.runtime.bridge.getActiveSessionId()).toBe('s1')
+    expect(harness.runtime.bridge.getSnapshot().isSubagent).toBe(false)
+    expect(harness.runtime.bridge.getSnapshot().subagents.map(item => item.id)).toEqual(['c1'])
+
+    const Overlay = harness.component('shell.overlay', 'neon-glass-pet.overlay')
+    const Slider = harness.component('conversation.input.left', 'neon-glass-pet.effort-slider')
+    const Team = harness.component('conversation.input.left', 'neon-glass-pet.team-switch')
+    render(<Overlay {...standardProps()} />)
+    expect(screen.getAllByTestId('ngp-mini-pet')).toHaveLength(1)
+
+    const listSnapshot = listState.getSnapshot()
+    const projectionsFor = (sessionId: string): Record<string, unknown> => {
+      const values = listSnapshot.projectionsBySession?.[sessionId]?.values ?? {}
+      return { agentTeam: values.agentTeam, modelSelection: values.modelSelection }
+    }
+    const hookFor = (sessionId: string) => {
+      const projections = projectionsFor(sessionId)
+      return {
+      useProjection: teamProps(
+        projections.agentTeam as Record<string, unknown> | undefined,
+        projections.modelSelection as Record<string, unknown> | undefined,
+        {},
+        {},
+      ).useProjection,
+      useSession: ((selector: (state: unknown) => unknown) => selector(
+        sessionId === 'c1'
+          ? { subagent: { address: { parentSessionId: 's1', childSessionId: 'c1', mode: 'continuable' } }, running: true }
+          : { subagent: null, running: false },
+      )) as SlotComponentProps['useSession'],
+      useSessions: ((selector: (state: unknown) => unknown) => selector({ byId: listSnapshot.byId })) as SlotComponentProps['useSessions'],
+      }
+    }
+
+    const rootSliderView = render(<Slider {...standardProps({ sessionId: 's1', ...hookFor('s1') })} />)
+    const childSliderView = render(<Slider {...standardProps({ sessionId: 'c1', ...hookFor('c1') })} />)
+    const rootTeamView = render(<Team {...standardProps({ sessionId: 's1', ...hookFor('s1') })} />)
+    const childTeamView = render(<Team {...standardProps({ sessionId: 'c1', ...hookFor('c1') })} />)
+
+    // 侧栏子会话挂载后：根 activeSessionId 与子宠物编队保持不变
+    expect(harness.runtime.bridge.getActiveSessionId()).toBe('s1')
+    expect(harness.runtime.bridge.getSnapshot().isSubagent).toBe(false)
+    expect(harness.runtime.bridge.getSnapshot().subagents.map(item => item.id)).toEqual(['c1'])
+    expect(screen.getAllByTestId('ngp-mini-pet')).toHaveLength(1)
+    // 直接尝试用子会话 id 覆盖主视图也被拒绝
+    act(() => {
+      harness.runtime.setActiveSessionId('c1')
+    })
+    expect(harness.runtime.bridge.getActiveSessionId()).toBe('s1')
+
+    // 根 Team 开关不被误锁；子会话 Team 开关只读「继承团队」
+    const rootTeam = within(rootTeamView.container).getByTestId('ngp-team-switch')
+    const childTeam = within(childTeamView.container).getByTestId('ngp-team-switch')
+    expect(rootTeam.dataset.locked).toBe('false')
+    expect(rootTeam.dataset.enabled).toBe('true')
+    expect(childTeam.dataset.locked).toBe('true')
+    expect(childTeam.textContent).toContain('继承团队')
+
+    // 两个滑块各自读取本会话模型档位：根 medium(2)，子会话 high(3)
+    const rootInput = within(rootSliderView.container).getByTestId('ngp-effort-range') as HTMLInputElement
+    const childInput = within(childSliderView.container).getByTestId('ngp-effort-range') as HTMLInputElement
+    expect(rootInput.value).toBe('2')
+    expect(childInput.value).toBe('3')
+
+    // 拖动子会话滑块：不影响主视图霓虹预览（仍为根会话 medium）
+    fireEvent.input(childInput, { target: { value: '4' } })
+    expect(document.documentElement.getAttribute('data-ngp-neon-tier')).toBe('medium')
+    fireEvent.pointerUp(childInput)
+    await flush()
+    expect(subagentSelectModel).toHaveBeenCalledTimes(1)
+    expect(subagentSelectModel).toHaveBeenCalledWith({
+      childSessionId: 'c1',
+      provider: 'deepseek',
+      model: 'reasoner',
+      reasoningEffort: 'max',
+    })
+    expect(sessionSelectModel).toHaveBeenCalledTimes(0)
+    expect(rootSelect).toHaveBeenCalledTimes(0)
+    // 根会话模型/目录/滑块完全不受影响
+    expect(rootDirState.getSnapshot().current?.reasoningEffort).toBe('medium')
+    expect(rootInput.value).toBe('2')
+    expect(document.documentElement.getAttribute('data-ngp-neon-tier')).toBe('medium')
+    expect(childInput.value).toBe('4')
+
+    // 根滑块提交仍走根会话自己的目录选择
+    fireEvent.input(rootInput, { target: { value: '3' } })
+    fireEvent.pointerUp(rootInput)
+    await flush()
+    expect(rootSelect).toHaveBeenCalledTimes(1)
+    expect(rootSelect).toHaveBeenCalledWith({
+      provider: 'deepseek',
+      model: 'reasoner',
+      reasoningEffort: 'high',
+    })
+    expect(subagentSelectModel).toHaveBeenCalledTimes(1)
+    expect(rootInput.value).toBe('3')
+    harness.ctx.dispose()
+  })
+})
+
+describe('P1-1 动态服务绑定（ctx.inject）', () => {
+  it('apply 时缺失的可选服务在之后挂载会自动绑定，移除后解绑回退', () => {
+    const h = createHarness({ dynamicInject: true, services: {} })
+    expect(h.runtime.bridge.getActiveSessionId()).toBeNull()
+    expect(h.runtime.bridge.getSnapshot().effort.supported).toBe(false)
+
+    const listState = createObservable<SessionListState>({
+      ids: ['s1'],
+      byId: { s1: { id: 's1', running: false, retainedBy: { mainView: 1 } } },
+      phase: 'ready',
+      projectionsBySession: {
+        s1: {
+          state: 'ready',
+          values: { modelSelection: { lastUsed: null, next: { provider: 'deepseek', model: 'reasoner', reasoningEffort: 'medium' } } },
+        },
+      },
+    })
+    const statuses = createObservable(new Map())
+    const directoryState = createObservable<ModelDirectoryState>({
+      current: { provider: 'deepseek', model: 'reasoner', reasoningEffort: 'medium' },
+      groups: GROUPS,
+      status: 'ready',
+      failures: [],
+    })
+
+    // sessions 晚到 → 主视图会话立即可用
+    h.setService('sessions', { list: listState })
+    expect(h.runtime.bridge.getActiveSessionId()).toBe('s1')
+
+    // sessionStatus 晚到 → running 订阅生效
+    h.setService('uiSession:sessionStatus', statuses)
+    statuses.set(new Map([['s1', { running: true }]]))
+    expect(h.runtime.bridge.getSnapshot().running).toBe(true)
+
+    // modelDirectories 晚到 → 自动绑定目录并解析推理档位
+    h.setService('modelDirectories', {
+      directoryFor: (sessionId: string) => (sessionId === 's1'
+        ? { store: directoryState, load: async () => directoryState.getSnapshot() }
+        : null),
+    })
+    expect(h.runtime.bridge.getSnapshot().effort.supported).toBe(true)
+    expect(h.runtime.bridge.getSnapshot().effort.effortId).toBe('medium')
+
+    // 移除 modelDirectories → 解绑并回退
+    h.removeService('modelDirectories')
+    expect(h.runtime.bridge.getSnapshot().effort.supported).toBe(false)
+
+    // 移除 sessions 后无主视图来源 → activeSessionId 变空
+    h.removeService('sessions')
+    expect(h.runtime.bridge.getActiveSessionId()).toBeNull()
+
+    // sidebarRight 晚到：立即读取 mounted 快照作为主视图
+    h.setService('sidebarRight', { mounted: createObservable<string | undefined>('s1'), openResource: vi.fn() })
+    expect(h.runtime.bridge.getActiveSessionId()).toBe('s1')
+
+    // remote 晚到：事件订阅生效
+    const handlers = new Map<string, (...args: unknown[]) => void>()
+    h.setService('remote', {
+      agentTeams: { setEnabled: vi.fn() },
+      $on: (event: string, listener: (...args: unknown[]) => void) => {
+        handlers.set(event, listener)
+        return () => {
+          handlers.delete(event)
+        }
+      },
+    })
+    handlers.get('api-session/error')?.('s1')
+    expect(h.runtime.bridge.getSnapshot().errorTick).toBe(1)
+    h.ctx.dispose()
   })
 })

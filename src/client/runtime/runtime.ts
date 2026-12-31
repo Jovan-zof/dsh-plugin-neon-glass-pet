@@ -17,6 +17,7 @@ import {
 import type {
   BuddyStats,
   DshClientContext,
+  ModelDirectoryHandle,
   PetVisualState,
   ReasoningEffortTier,
   RemoteResultLike,
@@ -91,7 +92,15 @@ export interface CommitEffortInput {
   provider: string
   model: string
   effortId: string
+  /** 目标会话是否为子代理（决定回退到 remote.subagents.selectModelByUser）。 */
   isSubagent: boolean
+  /** 调用方按 props.sessionId 解析出的会话级模型目录；缺省时按 sessionId 即时解析。 */
+  directory?: ModelDirectoryHandle | null
+}
+
+export interface CommitEffortResult {
+  ok: boolean
+  error?: unknown
 }
 
 export interface TeamToggleResult {
@@ -128,6 +137,8 @@ export class PluginRuntime {
   private prevBridge: SessionBridgeState | null = null
   private prevRunning = false
   private lastSubmittedEffortId: string | null = null
+  private lastSubmittedSessionId: string | null = null
+  private loadedDirectories = new Set<string>()
   private idleTimer: ReturnType<typeof setTimeout> | null = null
   private bubbleTimer: ReturnType<typeof setTimeout> | null = null
   private patTimer: ReturnType<typeof setTimeout> | null = null
@@ -197,6 +208,7 @@ export class PluginRuntime {
     this.doneTimer = null
     this.errorTimer = null
     this.landingTimer = null
+    this.loadedDirectories.clear()
     this.squad.dispose()
     this.composer.dispose()
     this.bridge.dispose()
@@ -490,7 +502,7 @@ export class PluginRuntime {
     if (!prev) {
       this.prevBridge = next
       this.prevRunning = next.running
-      this.squad.sync(next.subagents, { teamEnabled: next.team.enabled })
+      this.squad.sync(next.subagents, { teamEnabled: next.team.enabled, sessionId: next.activeSessionId })
       this.refreshIdleChatter()
       return
     }
@@ -501,6 +513,7 @@ export class PluginRuntime {
       this.clearTransientStates()
       this.prevRunning = next.running
       this.lastSubmittedEffortId = null
+      this.lastSubmittedSessionId = null
       if (this.interaction.getSnapshot().effortPreviewTier) {
         this.interaction.set({ ...this.interaction.getSnapshot(), effortPreviewTier: null })
         this.neon.setTier(this.effectiveTier())
@@ -528,16 +541,21 @@ export class PluginRuntime {
       this.prevRunning = next.running
     }
 
-    // 提交成功后投影追平 → 清除本地预览
-    if (this.lastSubmittedEffortId && next.effort.effortId === this.lastSubmittedEffortId) {
+    // 提交成功后主会话投影追平 → 清除本地预览（子会话提交不影响主视图预览状态）
+    if (
+      this.lastSubmittedEffortId &&
+      this.lastSubmittedSessionId === next.activeSessionId &&
+      next.effort.effortId === this.lastSubmittedEffortId
+    ) {
       this.lastSubmittedEffortId = null
+      this.lastSubmittedSessionId = null
       if (this.interaction.getSnapshot().effortPreviewTier) {
         this.interaction.set({ ...this.interaction.getSnapshot(), effortPreviewTier: null })
       }
       this.neon.setTier(this.effectiveTier())
     }
 
-    this.squad.sync(next.subagents, { teamEnabled: next.team.enabled })
+    this.squad.sync(next.subagents, { teamEnabled: next.team.enabled, sessionId: next.activeSessionId })
     this.prevBridge = next
     this.refreshIdleChatter()
   }
@@ -592,54 +610,100 @@ export class PluginRuntime {
   // 推理等级提交与团队开关
   // ---------------------------------------------------------------------------
 
-  async commitEffort(input: CommitEffortInput): Promise<RemoteResultLike<unknown> | unknown> {
-    if (this.disposed) return undefined
-    const { sessionId, provider, model, effortId, isSubagent } = input
-    this.lastSubmittedEffortId = effortId
-    // 若宿主投影迟迟未追平，1.5s 后回退到投影档位，避免霓虹停留在预览态
-    this.timers.setTimeout(() => {
-      if (this.disposed) return
-      if (this.lastSubmittedEffortId !== effortId) return
-      this.lastSubmittedEffortId = null
-      if (this.interaction.getSnapshot().effortPreviewTier) {
-        this.interaction.set({ ...this.interaction.getSnapshot(), effortPreviewTier: null })
-      }
-      this.neon.setTier(this.effectiveTier())
-    }, 1500)
+  /**
+   * 按 sessionId 独立解析该会话的 ModelDirectory（不再共享主视图的全局目录绑定）。
+   * 目录缺失或会话尚未建立 scope 时返回 null，由调用方回退到 remote 接口。
+   */
+  resolveSessionDirectory(sessionId: string | null | undefined): ModelDirectoryHandle | null {
+    if (!sessionId) return null
+    const service = this.bridge.getModelDirectoriesService()
+    if (!service) return null
     try {
-      const directory = this.bridge.getDirectory()
+      const directory = service.directoryFor?.(sessionId)
+      if (!directory) return null
+      if (!this.loadedDirectories.has(sessionId)) {
+        this.loadedDirectories.add(sessionId)
+        try {
+          const loaded = directory.load?.()
+          if (loaded && typeof (loaded as Promise<unknown>).catch === 'function') {
+            ;(loaded as Promise<unknown>).catch(() => {
+              this.loadedDirectories.delete(sessionId)
+            })
+          }
+        } catch {
+          this.loadedDirectories.delete(sessionId)
+        }
+      }
+      return directory
+    } catch {
+      return null
+    }
+  }
+
+  /**
+   * 提交推理档位（按输入 sessionId 独立选择目录 / remote 通道）。
+   * 三条路径统一归一化为 `{ ok: boolean }`；失败时清除预览、给出错误反馈并返回 `{ ok: false }`。
+   */
+  async commitEffort(input: CommitEffortInput): Promise<CommitEffortResult> {
+    if (this.disposed) return { ok: false }
+    const { sessionId, provider, model, effortId, isSubagent } = input
+    if (!sessionId) return { ok: false }
+    // 仅主视图会话提交会驱动全局霓虹预览的追平/回退；子会话提交不干预根会话预览状态
+    const isActiveSession = sessionId === this.bridge.getActiveSessionId()
+    if (isActiveSession) {
+      this.lastSubmittedEffortId = effortId
+      this.lastSubmittedSessionId = sessionId
+      // 若宿主投影迟迟未追平，1.5s 后回退到投影档位，避免霓虹停留在预览态
+      this.timers.setTimeout(() => {
+        if (this.disposed) return
+        if (this.lastSubmittedEffortId !== effortId || this.lastSubmittedSessionId !== sessionId) return
+        this.lastSubmittedEffortId = null
+        this.lastSubmittedSessionId = null
+        if (this.interaction.getSnapshot().effortPreviewTier) {
+          this.interaction.set({ ...this.interaction.getSnapshot(), effortPreviewTier: null })
+        }
+        this.neon.setTier(this.effectiveTier())
+      }, 1500)
+    }
+
+    const fail = (error?: unknown): CommitEffortResult => {
+      if (isActiveSession) {
+        if (this.lastSubmittedEffortId === effortId && this.lastSubmittedSessionId === sessionId) {
+          this.lastSubmittedEffortId = null
+          this.lastSubmittedSessionId = null
+        }
+        this.setEffortPreview(null)
+      }
+      this.showBubble('切换推理等级失败，请稍后再试', 'error', BUBBLE_DEFAULT_MS)
+      return { ok: false, error }
+    }
+    const isFailure = (result: unknown): boolean =>
+      !!result && typeof result === 'object' && (result as RemoteResultLike).ok === false
+
+    try {
+      const directory = input.directory !== undefined
+        ? input.directory
+        : this.resolveSessionDirectory(sessionId)
       if (directory && typeof directory.select === 'function') {
         const result = await directory.select({ provider, model, reasoningEffort: effortId })
-        if (result && typeof result === 'object' && (result as RemoteResultLike).ok === false) {
-          this.lastSubmittedEffortId = null
-          this.setEffortPreview(null)
-        }
-        return result
+        if (isFailure(result)) return fail((result as { error?: unknown }).error)
+        return { ok: true }
       }
       const remote = this.bridge.getRemoteService()
       if (isSubagent) {
         const fn = remote?.subagents?.selectModelByUser
-        if (typeof fn !== 'function') {
-          this.lastSubmittedEffortId = null
-          this.setEffortPreview(null)
-          return undefined
-        }
+        if (typeof fn !== 'function') return fail(new Error('subagent model selection unavailable'))
         const result = await fn({ childSessionId: sessionId, provider, model, reasoningEffort: effortId })
-        return result
+        if (isFailure(result)) return fail((result as { error?: unknown }).error)
+        return { ok: true }
       }
       const fn = remote?.session?.selectModel
-      if (typeof fn !== 'function') {
-        this.lastSubmittedEffortId = null
-        this.setEffortPreview(null)
-        return undefined
-      }
+      if (typeof fn !== 'function') return fail(new Error('model selection unavailable'))
       const result = await fn({ sessionId, provider, model, reasoningEffort: effortId })
-      return result
+      if (isFailure(result)) return fail((result as { error?: unknown }).error)
+      return { ok: true }
     } catch (error) {
-      this.lastSubmittedEffortId = null
-      this.setEffortPreview(null)
-      this.showBubble('切换推理等级失败，请稍后再试', 'error', BUBBLE_DEFAULT_MS)
-      return error
+      return fail(error)
     }
   }
 

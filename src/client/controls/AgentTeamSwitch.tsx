@@ -13,7 +13,6 @@ import {
   useOptionalSessions,
   useStore,
 } from './hooks'
-import { SessionSignalProbe } from './SessionSignalProbe'
 
 export interface AgentTeamSwitchProps extends SlotComponentProps {
   runtime: PluginRuntime
@@ -51,17 +50,31 @@ export function AgentTeamSwitch(props: AgentTeamSwitchProps): React.ReactElement
   const [pending, setPending] = useState(false)
   const [errorText, setErrorText] = useState<string | null>(null)
 
+  const isActiveSession = !props.sessionId || props.sessionId === bridge.activeSessionId
+  const hasProjectionHook = typeof props.useProjection === 'function'
+
   useEffect(() => {
-    if (props.sessionId) runtime.setActiveSessionId(props.sessionId)
-  }, [runtime, props.sessionId])
+    // 仅主视图组件上报 activeSessionId；子代理/侧栏子会话不覆盖根会话
+    if (props.sessionId && !addressedChild && !listedChild) {
+      runtime.setActiveSessionId(props.sessionId)
+    }
+  }, [runtime, props.sessionId, addressedChild, listedChild])
 
   const teamProjection = projectedTeam && typeof projectedTeam === 'object' ? projectedTeam : undefined
+  const bridgeTeam = isActiveSession ? bridge.team : undefined
   const enabled = teamProjection
     ? teamProjection.enabled === true || teamProjection.mode?.enabled === true
-    : bridge.team.enabled
-  const available = teamProjection !== undefined || bridge.team.available
-  const locked = addressedChild || listedChild || bridge.isSubagent
-  const modelProjection = projectedModel && typeof projectedModel === 'object' ? projectedModel : bridge.modelSelection
+    : bridgeTeam?.enabled === true
+  const available = teamProjection !== undefined || bridgeTeam?.available === true
+  // 仅在当前会话即主视图会话时才参考全局 bridge.isSubagent，避免侧栏子会话误锁根 Team 开关
+  const locked = addressedChild || listedChild || (isActiveSession && bridge.isSubagent)
+  const bridgeModelProjection = isActiveSession ? bridge.modelSelection : null
+  // 对齐 DSH TeamModeToggle：modelSelection 投影尚未加载时禁用开关，避免无确认直接关闭
+  const modelSelectionKnown = hasProjectionHook
+    ? projectedModel !== undefined && projectedModel !== null
+    : bridgeModelProjection !== null && bridgeModelProjection !== undefined
+  const modelProjection =
+    (projectedModel && typeof projectedModel === 'object' ? projectedModel : null) ?? bridgeModelProjection
   const lastUsed = modelProjection ? modelProjection.lastUsed ?? null : null
   const hasLastUsed = lastUsed !== null && lastUsed !== undefined
 
@@ -83,7 +96,7 @@ export function AgentTeamSwitch(props: AgentTeamSwitchProps): React.ReactElement
   )
 
   const handleClick = (): void => {
-    if (locked || pending || !available) return
+    if (locked || pending || !available || !modelSelectionKnown) return
     if (enabled) {
       if (hasLastUsed) {
         setConfirmOpen(true)
@@ -142,17 +155,8 @@ export function AgentTeamSwitch(props: AgentTeamSwitchProps): React.ReactElement
     </div>
   ) : null
 
-  const probe = React.createElement(SessionSignalProbe, {
-    runtime,
-    sessionId: props.sessionId ?? sessionId,
-    useSession: props.useSession,
-    useProjection: props.useProjection,
-    useChat: props.useChat,
-  })
-
   return (
     <>
-      {probe}
       {locked ? (
         <span
           className="ngp-team-switch"
@@ -177,13 +181,16 @@ export function AgentTeamSwitch(props: AgentTeamSwitchProps): React.ReactElement
           data-enabled={enabled ? 'true' : 'false'}
           aria-pressed={enabled}
           aria-busy={pending || undefined}
-          disabled={pending || !available}
+          data-model-known={modelSelectionKnown ? 'true' : 'false'}
+          disabled={pending || !available || !modelSelectionKnown}
           title={
             !available
               ? '当前会话不支持智能体团队协作'
-              : enabled
-                ? '关闭智能体团队协作'
-                : '开启智能体团队协作'
+              : !modelSelectionKnown
+                ? '模型选择信息加载中…'
+                : enabled
+                  ? '关闭智能体团队协作'
+                  : '开启智能体团队协作'
           }
           onClick={handleClick}
         >

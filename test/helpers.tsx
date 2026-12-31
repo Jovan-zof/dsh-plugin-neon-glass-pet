@@ -132,6 +132,103 @@ export class MockCtx implements DshClientContext {
   }
 }
 
+interface InjectEntry {
+  names: string[]
+  callback: (scope: DshClientContext) => (() => void) | void
+  cleanups: Array<() => void>
+  active: boolean
+  disposed: boolean
+}
+
+/**
+ * 带动态 `ctx.inject([service], scope => cleanup)` 语义的 MockCtx（镜像 Cordis Fiber）：
+ * 服务先到先运行；后挂载时自动补跑；服务被移除时执行 cleanup 并等待重新绑定。
+ */
+export class DynamicMockCtx extends MockCtx {
+  private injectEntries: InjectEntry[] = []
+
+  setService(name: string, value: unknown): void {
+    super.setService(name, value)
+    this.syncInjections()
+  }
+
+  removeService(name: string): void {
+    this.services.delete(name)
+    this.syncInjections()
+  }
+
+  inject = (
+    deps: string[] | Record<string, unknown>,
+    callback: (scope: DshClientContext) => (() => void) | void,
+  ): (() => void) => {
+    const names = Array.isArray(deps) ? deps.map(String) : Object.keys(deps ?? {})
+    const entry: InjectEntry = { names, callback, cleanups: [], active: false, disposed: false }
+    this.injectEntries.push(entry)
+    this.runEntry(entry)
+    return () => {
+      this.disposeEntry(entry)
+      entry.disposed = true
+      this.injectEntries = this.injectEntries.filter(item => item !== entry)
+    }
+  }
+
+  dispose(): void {
+    for (const entry of this.injectEntries) this.disposeEntry(entry)
+    this.injectEntries = []
+    super.dispose()
+  }
+
+  private syncInjections(): void {
+    for (const entry of [...this.injectEntries]) {
+      if (entry.disposed) continue
+      const ready = entry.names.every(name => this.services.has(name) && this.services.get(name) !== undefined)
+      if (entry.active && !ready) this.disposeEntry(entry)
+      else if (!entry.active && ready) this.runEntry(entry)
+    }
+  }
+
+  private runEntry(entry: InjectEntry): void {
+    if (entry.disposed || entry.active) return
+    if (!entry.names.every(name => this.services.has(name) && this.services.get(name) !== undefined)) return
+    entry.active = true
+    const owner = this
+    const scope: DshClientContext = {
+      get<T = unknown>(name: string): T | undefined {
+        return owner.get<T>(name)
+      },
+      effect(fn: () => (() => void) | void): () => void {
+        const cleanup = fn()
+        if (typeof cleanup === 'function') entry.cleanups.push(cleanup)
+        return () => {
+          if (typeof cleanup === 'function') cleanup()
+        }
+      },
+      on(event: string, listener: (...args: unknown[]) => void): () => void {
+        return owner.on(event, listener)
+      },
+      slots: this.slots,
+    }
+    try {
+      const result = entry.callback(scope)
+      if (typeof result === 'function') entry.cleanups.push(result)
+    } catch {
+      // 回调异常不影响其余绑定
+    }
+  }
+
+  private disposeEntry(entry: InjectEntry): void {
+    if (!entry.active) return
+    entry.active = false
+    for (const cleanup of entry.cleanups.splice(0).reverse()) {
+      try {
+        cleanup()
+      } catch {
+        // ignore
+      }
+    }
+  }
+}
+
 /** 稳定 Portal 组件（等价于 DSH useDocumentPortal 的 document.body Portal 行为）。 */
 export const TestPortal: React.ComponentType<{ children?: React.ReactNode }> = ({ children }) =>
   createPortal(children ?? null, document.body)
@@ -147,6 +244,8 @@ export function standardProps(overrides: Partial<SlotComponentProps> = {}): Slot
 export interface Harness {
   ctx: MockCtx
   runtime: PluginRuntime
+  setService: (name: string, value: unknown) => void
+  removeService: (name: string) => void
   component: (slotName: string, id?: string) => React.ComponentType<SlotComponentProps>
 }
 
@@ -154,8 +253,9 @@ export function createHarness(options: {
   services?: Record<string, unknown>
   beforeApply?: () => void
   applyNow?: boolean
+  dynamicInject?: boolean
 } = {}): Harness {
-  const ctx = new MockCtx()
+  const ctx: MockCtx = options.dynamicInject ? new DynamicMockCtx() : new MockCtx()
   for (const [name, value] of Object.entries(options.services ?? {})) {
     ctx.setService(name, value)
   }
@@ -167,6 +267,13 @@ export function createHarness(options: {
   return {
     ctx,
     runtime: runtime as PluginRuntime,
+    setService(name: string, value: unknown) {
+      ctx.setService(name, value)
+    },
+    removeService(name: string) {
+      if (ctx instanceof DynamicMockCtx) ctx.removeService(name)
+      else ctx.services.delete(name)
+    },
     component(slotName: string, id?: string) {
       const record = ctx.findSlot(slotName, id)
       if (!record) throw new Error(`slot not registered: ${slotName}${id ? ` / ${id}` : ''}`)

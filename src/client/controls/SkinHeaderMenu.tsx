@@ -8,7 +8,11 @@ import type { GlassMaterial, PetSpecies, SlotComponentProps } from '../../shared
 import { getAffinityTitle } from '../pet/buddy-interactions'
 import { useBodyPortal } from '../runtime/portal'
 import type { PluginRuntime } from '../runtime/runtime'
-import { useStore } from './hooks'
+import {
+  useOptionalSession,
+  useOptionalSessions,
+  useStore,
+} from './hooks'
 
 export interface SkinHeaderMenuProps extends SlotComponentProps {
   runtime: PluginRuntime
@@ -29,10 +33,24 @@ export function SkinHeaderMenu(props: SkinHeaderMenuProps): React.ReactElement {
   const [position, setPosition] = useState<{ left: number; top: number }>({ left: 12, top: 12 })
   const buttonRef = useRef<HTMLButtonElement | null>(null)
   const menuRef = useRef<HTMLDivElement | null>(null)
+  const sessionId = props.sessionId ?? ''
+  const addressedChild = useOptionalSession<boolean>(
+    props.useSession,
+    (snapshot) => snapshot?.subagent !== null && snapshot?.subagent !== undefined,
+    false,
+  )
+  const listedChild = useOptionalSessions<boolean>(
+    props.useSessions,
+    (state) => state?.byId?.[sessionId]?.origin === 'subagent',
+    false,
+  )
 
   useEffect(() => {
-    if (props.sessionId) runtime.setActiveSessionId(props.sessionId)
-  }, [runtime, props.sessionId])
+    // 仅主视图顶栏上报 activeSessionId；子会话不覆盖根会话
+    if (props.sessionId && !addressedChild && !listedChild) {
+      runtime.setActiveSessionId(props.sessionId)
+    }
+  }, [runtime, props.sessionId, addressedChild, listedChild])
 
   const placeMenu = useCallback(() => {
     try {
