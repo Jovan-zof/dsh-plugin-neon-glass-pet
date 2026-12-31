@@ -166,10 +166,13 @@ export function ReasoningSnapSlider(props: ReasoningSnapSliderProps): React.Reac
   // 模型/档位集合变化时重置本地预览、提交去重与错误提示
   useEffect(() => {
     setPreviewIndex(null)
+    pointerRef.current = null
+    setDraggingTrack(false)
+    if (isActiveSession) runtime.setEffortPreview(null)
     lastSubmittedRef.current = null
     setErrorText(null)
     setModelMenuOpen(false)
-  }, [signature])
+  }, [signature, sessionId, runtime, isActiveSession])
 
   // 投影追平后清除本地预览；外部切换模型档位时复位提交去重
   useEffect(() => {
@@ -208,7 +211,7 @@ export function ReasoningSnapSlider(props: ReasoningSnapSliderProps): React.Reac
   }, [errorText])
 
   const applyPreview = useCallback(
-    (tier: ReturnType<typeof tierForEffort>): void => {
+    (tier: ReturnType<typeof tierForEffort> | null): void => {
       if (isActiveSession) runtime.setEffortPreview(tier)
     },
     [isActiveSession, runtime],
@@ -232,9 +235,14 @@ export function ReasoningSnapSlider(props: ReasoningSnapSliderProps): React.Reac
       const clamped = Math.min(displayEfforts.length - 1, Math.max(0, Math.floor(index)))
       const target = displayEfforts[clamped]
       if (!target) return
-      applyPreview(tierForEffort(target.id, displayIds))
       // 与当前生效档位一致时不发 RPC；同一目标去重，避免重复提交
-      if (target.id === committedId || lastSubmittedRef.current === target.id) return
+      if (target.id === committedId) {
+        applyPreview(null)
+        setPreviewIndex(null)
+        return
+      }
+      if (lastSubmittedRef.current === target.id) return
+      applyPreview(tierForEffort(target.id, displayIds))
       lastSubmittedRef.current = target.id
       setErrorText(null)
       const result = await runtime.commitEffort({
@@ -247,7 +255,8 @@ export function ReasoningSnapSlider(props: ReasoningSnapSliderProps): React.Reac
       })
       if (!result || result.ok === false) {
         // 失败：清空去重与本地预览，回到生效档位，允许再次提交同一档位
-        if (lastSubmittedRef.current === target.id) lastSubmittedRef.current = null
+        if (lastSubmittedRef.current !== target.id) return
+        lastSubmittedRef.current = null
         currentIndexRef.current = committedIndex
         setPreviewIndex(null)
         setErrorText('切换推理等级失败，请重试')
@@ -319,6 +328,7 @@ export function ReasoningSnapSlider(props: ReasoningSnapSliderProps): React.Reac
   const finishTrackPointer = (event: React.PointerEvent<HTMLDivElement>, cancelled: boolean): void => {
     const pointer = pointerRef.current
     if (!pointer) return
+    if (typeof event.pointerId === 'number' && event.pointerId !== pointer.pointerId) return
     pointerRef.current = null
     try {
       ;(event.currentTarget as HTMLElement & { releasePointerCapture?: (id: number) => void }).releasePointerCapture?.(pointer.pointerId)

@@ -28,6 +28,7 @@ function bindComponent(runtime: PluginRuntime, Component: ControlComponent): Rea
   const Bound = (props: SlotComponentProps): React.ReactElement =>
     React.createElement(Component as React.ComponentType<SlotComponentProps & { runtime: PluginRuntime }>, {
       ...props,
+      key: props.sessionId,
       runtime,
     })
   Bound.displayName = `NgpBound(${Component.displayName ?? Component.name ?? 'Component'})`

@@ -99,6 +99,7 @@ export interface CommitEffortResult {
 
 export interface TeamToggleResult {
   ok: boolean
+  defaultSaveFailed?: boolean
   error?: unknown
 }
 
@@ -633,8 +634,8 @@ export class PluginRuntime {
         ) {
           this.lastSubmittedEffortId = null
           this.lastSubmittedSessionId = null
+          this.setEffortPreview(null)
         }
-        if (trackPreview) this.setEffortPreview(null)
       }
       return { ok: false, error }
     }
@@ -732,12 +733,10 @@ export class PluginRuntime {
       if (!handled) return { ok: false, error: new Error('agent teams namespace unavailable') }
       try {
         const form = this.ctx.get?.<{ get?: (id: string) => { set?: (k: string, v: unknown) => unknown } | null | undefined }>('configForms')?.get?.('agent-team')
-        const saved = form?.set?.('defaultEnabled', enabled)
-        if (saved && typeof (saved as Promise<unknown>).catch === 'function') {
-          ;(saved as Promise<unknown>).catch(() => {})
-        }
+        const saved = await form?.set?.('defaultEnabled', enabled)
+        if (saved === false) return { ok: true, defaultSaveFailed: true }
       } catch {
-        // 默认值同步失败不影响会话级切换
+        return { ok: true, defaultSaveFailed: true }
       }
       return { ok: true }
     } catch (error) {

@@ -7,16 +7,30 @@
 *Matte frosted glass material, prism-optics effort slider with model switcher, reasoning-reactive flowing neon aura, Agent Team switch, and fixed-dock 36px pixel pet & identical subagent squad for DeepSeek Harness (DSH).*
 
 [![DSH Version](https://img.shields.io/badge/DSH-0.4.0%2B%20Cordis%20Client-6366f1?style=flat-square)](https://github.com/Jovan-zof/dsh-plugin-neon-glass-pet)
-[![Zero Token Overhead](https://img.shields.io/badge/Token%20Overhead-0%20Prompt%20%7C%200%20Tools-10b981?style=flat-square)](#零开销纯前端架构)
-[![React External](https://img.shields.io/badge/React-External%20via%20__ModuleLoader__-38bdf8?style=flat-square)](#零开销纯前端架构)
-[![Tests](https://img.shields.io/badge/Vitest-72%20Passing-a855f7?style=flat-square)](#测试与质量门禁)
+[![Zero Token Overhead](https://img.shields.io/badge/Token%20Overhead-0%20Prompt%20%7C%200%20Tools-10b981?style=flat-square)](#客户端架构)
+[![React External](https://img.shields.io/badge/React-External%20via%20__ModuleLoader__-38bdf8?style=flat-square)](#客户端架构)
+[![Tests](https://img.shields.io/badge/Vitest-76%20Passing-a855f7?style=flat-square)](#测试与质量门禁)
 [![License: MIT](https://img.shields.io/badge/License-MIT-f59e0b?style=flat-square)](./LICENSE)
 
 </div>
 
 ---
 
-## ✨ 核心亮点（第二轮体验修复后的最终形态）
+## 界面预览
+
+**模型与推理** · 在输入框中切换模型或调整推理等级。下图来自隔离运行的 DSH Web `0.4.0-rc.2`，Flash 当前为 Max。
+
+![DSH 输入框、Prism 滑轨与模型菜单](docs/assets/host-model.png)
+
+**团队协作** · 空白主会话可以直接开启。发起过请求后，关闭前需要确认。下图为同一宿主使用本地模拟模型回复后的实际界面。
+
+![DSH 中的不透明团队关闭确认框](docs/assets/host-confirm.png)
+
+**宠物小队** · 主宠固定停靠在输入框右上沿，有子宠时才戴皇冠。下图来自浏览器演示页，使用实际插件包和模拟的六个子会话。
+
+![深色磨砂材质，主宠、四只子宠和小队折叠入口](docs/assets/squad.png)
+
+## 核心功能
 
 ### 1. 三档磨砂玻璃材质（`Matte` / `Liquid` / `Solid`）
 - **双层 Design Token 完整接管**：通过 `:root[data-ngp-material][data-ngp-scheme] body` 同时覆盖 DSH 宿主在 `body` 上声明的 `--dsw-alias-*` 与 `--dsw-specific-*` 双层变量（特异度 `(0,3,1)`，完整压过暗色与 macOS 变体），**绝不读写** `data-ds-dark-theme` / `data-ds-theme-source`。
@@ -52,7 +66,7 @@
   - 回归动画结束后回到固定停靠待命；回归期间忽略新的按下；`prefers-reduced-motion` 下降级为约 `160ms` 平滑归位。
 - 子宠物同样可拖（拖动后回到**自己的槽位**）；拖动后的紧邻 click 会被抑制，不会误触右侧栏跳转。
 
-### 4. Obsidian-Prism 风格推理滑块 + 模型切换按钮（B 方案）
+### 4. Obsidian-Prism 风格推理滑块 + 模型切换按钮
 - 挂载于 `conversation.input.left`（`order: 200`），按组件自身的 `props.sessionId` 独立读取 `ctx.modelDirectories.directoryFor(sessionId)` 与 `modelSelection` 投影；侧栏子会话不会改到根会话模型。
 - **档位与 off 过滤**：凡 `off / none / disabled / 0 / 关闭` 等 off 类档位（且还有其它档位时）不显示在滑块里 —— DeepSeek 仅显示 `low / high / max`。当前生效档位是 `off` 时滑块定位到非 off 默认档/第一档，提交时提交实际选中的非 off 档；只有 off 一个档位或无推理档位的模型渲染只读 `⚡ Standard` 胶囊（模型按钮仍可用以切换模型）。
 - **Prism 星野外观**（参考 obsidian-prism 的视觉思路独立实现）：
@@ -77,13 +91,11 @@
 
 > `off / none / disabled / 0 / 关闭` 等档位现在映射到独立的 `off` 档位视觉（不再显示为 `minimal`）；无推理档位的模型仍以冰蓝 `minimal` 作为默认氛围。
 
-### 6. 智能体团队协作开关（真实 Cordis 命名空间绑定修复）
-- 紧邻推理滑块挂载于 `conversation.input.left`（`order: 210`），双向绑定 `agentTeam` 投影；开启一键直开；关闭且 `modelSelection.lastUsed !== null` 时通过 `useDocumentPortal()` 弹出**不透明实色**二次确认框；子会话只读锁定「继承团队 🔒」；`modelSelection` 未就绪前禁用防误触；每次成功切换同步 `configForms.get('agent-team').set('defaultEnabled', enabled)`。
-- **修复点击后提示「切换智能体团队协作失败，请稍后重试」**：真实 DSH 中 `remote.<namespace>`（如 `remote.agentTeams`）是 Cordis 关联属性，访问时走 `locate(fiber, 'remote:agentTeams')`，要求当前插件 fiber 的 inject 声明了 `remote:agentTeams`，否则抛 `cannot get property "remote:agentTeams" without inject`。
-  - 新增 `bindRemoteNamespace(ctx, 'remote:<ns>', register)`（`src/client/runtime/inject.ts`）：内部 `ctx.inject(['remote', 'remote:<ns>'], scope => ...)` 动态等待命名空间服务，并在回调里把命名空间对象方法包成**保留 `this` 的调用闭包**（`setEnabled: (id, enabled) => ns.setEnabled(id, enabled)`），服务卸载时清理并回退；`remote.$on` 事件订阅仍走 `remote` 服务。
-  - 绑定三处：`remote:agentTeams`（`setEnabled(agentId, enabled)`）、`remote:session`（`selectModel({ sessionId, provider, model, reasoningEffort })`）、`remote:subagents`（`selectModelByUser({ childSessionId, provider, model, reasoningEffort })`）。
-  - 兼容无 `ctx.inject` 的测试最小桩：依次尝试已绑定命名空间闭包 → `remote?.<ns>?.<method>`（mock 可用）→ 都不可用返回 `{ ok: false, error }`（不再在 `remote.agentTeams` 缺失时静默返回 `{ ok: true }`）；`commitEffort` / `commitModelSwitch` / `setTeamEnabled` 的通道统一归一化。
-  - 顺带修复：`resolveTeam()` 中探测 `remote.agentTeams` 时做了异常保护（真实宿主未注入时不再抛错）。
+### 6. 智能体团队协作
+
+- 团队开关读取 DSH 的 `agentTeam` 投影，与原生菜单双向同步。主会话开启时直接生效；关闭时若 `modelSelection.lastUsed` 不为空，先显示确认框。子会话只读。
+- 插件通过 `ctx.inject(['remote', 'remote:agentTeams'], ...)` 调用 `setEnabled(sessionId, enabled)`。会话切换成功后才同步 `agent-team.defaultEnabled`，默认值保存失败会单独提示。
+- 模型选择优先使用当前会话的 `directory.select`，回退时按会话类型分别调用 `remote:session` 和 `remote:subagents`。服务不可用或提交失败时在控件旁提示。
 
 ### 7. 确认关闭弹窗与浮层可读性
 - `.ngp-modal` 不再复用半透明 `.ngp-panel` / `--dsw-alias-bg-overlay`：改为**不透明实色卡片**（暗色 `#0f172a` + `#f1f5f9` 文字 + `#334155` 边框；亮色 `#ffffff` + `#0f172a` 文字 + `#cbd5e1` 边框），`backdrop-filter: none`，在 `matte / liquid / solid × 明 / 暗` 共 6 种组合下均由 `html[data-ngp-material][data-ngp-scheme]` 显式规则保证不透明可读；警告块与按钮也按明暗显式高对比配色。
@@ -92,9 +104,9 @@
 
 ---
 
-## 🏗️ 零开销纯前端架构
+## 客户端架构
 
-本插件坚持 **零 Prompt 注入、零 LLM 工具注册、零 Token 消耗、零 KV Cache 影响**：`lib/index.js` 为纯空 ESM Host 入口，全部能力运行在 DSH 浏览器客户端侧，通过 `ctx.effect` 与 `ctx.inject` 实现严格对称的生命周期管理与动态晚到服务绑定。
+插件本身不注入提示词，也不注册模型工具。更改推理等级、模型或团队协作会改变 DSH 后续请求，可能影响用量和缓存复用。
 
 <div align="center">
   <img src="./docs/assets/architecture.svg" alt="dsh-plugin-neon-glass-pet Pure-Client Cordis Architecture" width="100%" />
@@ -108,7 +120,7 @@ dsh-plugin-neon-glass-pet/
 ├── cordis.patch.yml                      # dsh.bundle.patch 自动插入行（id: neon-glass-pet）
 ├── package.json                          # Host ESM + Browser classic IIFE + dsh.client 声明
 ├── LICENSE                               # MIT License
-├── docs/assets/                          # 架构图（第一轮实际 UI 截图仅作历史参考，第二轮 UI 请见 demo）
+├── docs/assets/                          # 架构图、原生宿主和演示页截图
 ├── scripts/
 │   ├── build.mjs                         # tsc 类型声明 + esbuild 打包 lib/index.js 与 lib/client.js
 │   └── verify-bundle.mjs                 # 静态契约门禁（唯一 __ModuleLoader__.load、仅外置 react）
@@ -123,7 +135,7 @@ dsh-plugin-neon-glass-pet/
 │       ├── pet/                          # pixel-sprites.ts / pet-drag-physics.ts / buddy-interactions.ts / subagent-squad.ts / PetStageOverlay.tsx
 │       └── controls/                     # ReasoningSnapSlider.tsx / effort-model.ts / AgentTeamSwitch.tsx / SkinHeaderMenu.tsx / SessionSignalProbe.tsx / hooks.ts
 ├── demo/                                 # 独立可交互预览台（含离线 vendored React 19 + 带命名空间语义的 Mock DSH 宿主）
-├── test/                                 # 5 个 Vitest 套件（72 个单元测试与组件集成测试）
+├── test/                                 # 5 个 Vitest 套件（76 个单元测试与组件集成测试）
 └── lib/                                  # 预构建产物：index.js / index.d.ts / client.js
 ```
 
@@ -199,18 +211,18 @@ npx serve .
 
 ---
 
-## 🧪 测试与质量门禁
+## 测试与质量门禁
 
 ```bash
 npm run check   # tsc --noEmit + 构建 lib/* + verify-bundle 契约校验
-npm test        # Vitest (jsdom) 5 个测试文件 / 72 个用例
+npm test        # Vitest (jsdom) 5 个测试文件 / 76 个用例
 ```
 
 门禁覆盖：
 - **打包契约与洁净卸载（`test/bundle-contract.test.ts`）**：`lib/client.js` 仅存在唯一一次 `window.__ModuleLoader__.load`（重复执行抛 `duplicate factory registration`）、零顶层 `import/export`、外部 `require` 仅限 `react`、不内联 React/ReactDOM、包含 `remote:agentTeams/session/subagents` 绑定且不含遗留悬浮/属性卡/静音逻辑；`ctx.dispose()` 后 `<style>` / DOM 属性 / 观察器 / 定时器全部清零。
 - **玻璃材质与 Prism 霓虹（`test/glass-and-neon.test.ts`）**：三档材质在 `body` 作用域覆盖 `--dsw-alias-*` & `--dsw-specific-*`、晚到 `theme` 服务动态绑定、无障碍降级、档位色速与 `low/high/max` 映射（`off` 不再映射到 `minimal`）、Prism 双向扫光/棱镜高光点/bloom/焦散扫光样式与 done/error 脉冲。
 - **宠物舞台与拖拽回归（`test/pet-stage.test.tsx`）**：36×36 固定停靠（输入框上沿右端）、无输入框兜底与 Hero↔活跃页跟随、无距离限制拖动 / 无虚影 / 无变形 / 挣扎帧、松手按上方落下 / 下方或同高飞升（fake timers 断言阶段与最终停靠位置）、回归期间忽略按下、`prefers-reduced-motion` 缩短归位、子宠同款与拖拽回位、有子宠即戴皇冠、仅三种状态气泡、左键抚摸 / 右键投喂 / 空库存抖动、旧 localStorage 兼容、不写入 floating 偏好。
-- **推理滑块、模型菜单与团队开关（`test/controls-slider-team.test.tsx`）**：off 档过滤与默认档定位、迟滞吸附、拖动 0 RPC → 松手单次提交、键盘 `←/→/Home/End`、模型菜单 portal/分组/高亮/键盘/外部点击、切模型默认档与失败回滚重试、内联错误（非宠物气泡）、失败回滚与同档重试、多会话侧栏隔离；**真实 Cordis 语义回归**：未绑定 `remote:agentTeams` 时访问 `remote.agentTeams` 抛 `without inject` → 返回 `{ ok:false }` 并显示失败提示，命名空间晚到自动绑定后成功且保留方法 `this`，确认关闭调用 `setEnabled(id, false)` 一次；弹窗在 6 种材质/明暗组合下的计算样式均为不透明实色、蒙层足够深。
+- **推理滑块、模型菜单与团队开关（`test/controls-slider-team.test.tsx`）**：off 档过滤与默认档定位、迟滞吸附、拖动 0 RPC → 松手单次提交、键盘 `←/→/Home/End`、模型菜单 portal/分组/高亮/键盘/外部点击、切模型默认档与失败回滚重试、内联错误（非宠物气泡）、失败回滚与同档重试、多会话侧栏隔离；**模拟 Cordis 注入与卸载**：未绑定 `remote:agentTeams` 时访问 `remote.agentTeams` 抛 `without inject` → 返回 `{ ok:false }` 并显示失败提示，命名空间晚到自动绑定后成功且保留方法 `this`，确认关闭调用 `setEnabled(id, false)` 一次；弹窗在 6 种材质/明暗组合下的计算样式均为不透明实色、蒙层足够深。
 - **子代理编队（`test/subagent-squad.test.tsx`）**：同款子宠、有子宠即戴皇冠 / 全部离场摘冠、3000ms 庆祝退场且 `dismissedDoneIds` 防复活、历史 `done` 抑制、>4 折叠 `+N 小队` 与 `dsh-resource://subagentchat/...` 跳转。
 
 ---
@@ -219,14 +231,11 @@ npm test        # Vitest (jsdom) 5 个测试文件 / 72 个用例
 
 所有个人偏好持久化于 `localStorage['dsh-ngp:preferences:v1']`，当前字段：`material`、`petSpecies`、`neonEnabled`、`auroraEnabled`、`petEnabled`、`shiny`、`affinity`（内部好感计数，不再显示 UI）、`treats`（小鱼干）。旧版本遗留字段（`muteBubbles`、`nickname`、`petPlacement` 包括 floating 定位）会被自然忽略，不会崩溃，也不会恢复悬浮模式。
 
-## 📌 第二轮相对第一轮的偏差与说明
+## 验证范围
 
-- 宠物尺寸由 72px（主）/ 44px（子宠）统一改为 **36×36px**（按 owner 确认的 A 方案）；像素矩阵仍为 12×12（每格 3px，`image-rendering: pixelated`）。
-- 子宠物不再有物种差异/角色色环/道具/任务气泡/角色配色；仅保留「可点击跳转 + 可拖动回位 + 可折叠名单」。
-- 好感度保留内部计数（抚摸/投喂仍会累加）但不再显示于任何 UI；`nickname` 字段随属性卡一并移除。
-- 顶栏菜单保留「极光开关」（owner 未要求移除；不属于被删的归位/气泡静音）。
-- `off` 档位在霓虹侧新增独立 `off` 视觉（与 `minimal` 同为冰蓝系，但 `tierForEffort('off')` 不再返回 `minimal`）。
-- 第一轮 `docs/assets/` 中的 UI 截图展示的是旧版属性卡/悬浮/72px 宠物，已被本轮新 UI 取代，仅作历史归档；最新效果请通过 `demo/index.html` 查看。
+在独立的 DSH Web 配置中，用 Edge 验证了空白会话开启团队、原生菜单双向同步、已用会话取消和确认关闭，以及 Flash 三档和 Pro 切换后的原生选择状态。模型接口指向本地测试服务，未验证线上推理。
+
+演示页和自动化测试覆盖三种材质的明暗组合、失败重试、子宠交互和回归动画。演示页不会更改 DSH 的真实会话。
 
 ## 📄 License
 

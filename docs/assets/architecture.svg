@@ -147,7 +147,7 @@
     <rect x="18" y="164" width="352" height="68" rx="12" fill="rgba(30,41,59,0.78)" stroke="url(#amberStroke)"/>
     <text x="32" y="185" class="card-title">NeonController</text>
     <text x="162" y="185" fill="#fbbf24" font-size="11" font-weight="700">@property --dsh-neon-angle</text>
-    <text x="32" y="203" class="card-sub">5 Effort Tiers (7.5s Ice -&gt; 0.85s Solar Gold)</text>
+    <text x="32" y="203" class="card-sub">Prism ring · Effort colors and speed</text>
     <text x="32" y="220" class="card-muted">Idle 0.42 / 2.2x · Running 1.0x · Done 900ms Green · Error Red Pulse</text>
 
     <!-- SessionBridge -->
@@ -159,7 +159,7 @@
     <!-- Bottom split: Squad + Anchor/Prefs -->
     <rect x="18" y="328" width="170" height="92" rx="12" fill="rgba(30,41,59,0.78)" stroke="rgba(52,211,153,0.4)"/>
     <text x="30" y="349" class="card-title" font-size="13.5">SubagentSquad</text>
-    <text x="30" y="368" class="card-muted">· Dynamic mini-pets</text>
+    <text x="30" y="368" class="card-muted">· Matching 36px pets</text>
     <text x="30" y="384" class="card-muted">· 3s done celebrate</text>
     <text x="30" y="400" class="card-muted">· dismissedDoneIds</text>
     <text x="30" y="414" class="card-muted">· &gt;4 collapse +N</text>
@@ -169,7 +169,7 @@
     <text x="212" y="368" class="card-muted">· [data-composer-card]</text>
     <text x="212" y="384" class="card-muted">· Resize + MutationObs</text>
     <text x="212" y="400" class="card-muted">· 150ms leave grace</text>
-    <text x="212" y="414" class="card-muted">· localStorage persist</text>
+    <text x="212" y="414" class="card-muted">· No saved position</text>
   </g>
 
   <!-- Column 3: Mounted DSH List Slots -->
@@ -184,8 +184,8 @@
     <text x="32" y="105" class="card-title">PetStageOverlay</text>
     <text x="208" y="105" fill="#7dd3fc" font-size="10.5" class="mono">shell.overlay · #66</text>
     <text x="32" y="124" class="card-sub">· Draggable Pixel Whale / Cat / Otter (Shiny)</text>
-    <text x="32" y="141" class="card-sub">· 5px drag vs pat · 28px magnetic rail snap</text>
-    <text x="32" y="158" class="card-sub">· 8 visual states · Hearts · Treats · Buddy Card</text>
+    <text x="32" y="141" class="card-sub">· Fixed dock · Fall 560ms / Rise 680ms</text>
+    <text x="32" y="158" class="card-sub">· Three status bubbles · Hearts · Treats</text>
     <text x="32" y="175" class="card-sub">· Flowing .ngp-neon-frame + Subagent Squad</text>
 
     <!-- Slot 2: conversation.input.left (effort) -->
@@ -193,7 +193,7 @@
     <text x="32" y="231" class="card-title">ReasoningSnapSlider</text>
     <text x="210" y="231" fill="#fbbf24" font-size="10.5" class="mono">input.left · #200</text>
     <text x="32" y="250" class="card-sub">· 60fps drag preview (0 RPC) -&gt; drop 1 RPC</text>
-    <text x="32" y="267" class="card-muted">· SessionSignalProbe · Auto rollback on failure</text>
+    <text x="32" y="267" class="card-muted">· Model picker · Default effort · Error rollback</text>
 
     <!-- Slot 3: conversation.input.left (team) -->
     <rect x="18" y="294" width="330" height="62" rx="12" fill="rgba(30,41,59,0.82)" stroke="url(#emeraldStroke)"/>
@@ -205,7 +205,7 @@
     <rect x="18" y="368" width="330" height="52" rx="12" fill="rgba(30,41,59,0.82)" stroke="rgba(148,163,184,0.35)"/>
     <text x="32" y="389" class="card-title">SkinHeaderMenu</text>
     <text x="172" y="389" fill="#cbd5e1" font-size="10.5" class="mono">header.utilities · #110</text>
-    <text x="32" y="407" class="card-muted">Material · Neon · Aurora · Species · Shiny · Reset</text>
+    <text x="32" y="407" class="card-muted">Material · Neon · Aurora · Species · Shiny · Hide</text>
   </g>
 
   <!-- Connector Arrows -->

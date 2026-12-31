@@ -87,6 +87,7 @@ export function AgentTeamSwitch(props: AgentTeamSwitchProps): React.ReactElement
       try {
         const result = await runtime.setTeamEnabled(sessionId, next)
         if (!result.ok) setErrorText('切换智能体团队协作失败，请稍后重试')
+        else if (result.defaultSaveFailed) setErrorText('当前会话已切换，但未能保存团队默认设置')
       } catch {
         setErrorText('切换智能体团队协作失败，请稍后重试')
       } finally {
@@ -109,7 +110,11 @@ export function AgentTeamSwitch(props: AgentTeamSwitchProps): React.ReactElement
     void applyEnabled(true)
   }
 
-  const confirmDialog = confirmOpen ? (
+  useEffect(() => {
+    if (!enabled || locked || !modelSelectionKnown) setConfirmOpen(false)
+  }, [enabled, locked, modelSelectionKnown])
+
+  const confirmDialog = confirmOpen && enabled && !locked && modelSelectionKnown ? (
     <div
       className="ngp-modal-backdrop"
       data-testid="ngp-team-confirm-backdrop"

@@ -327,6 +327,44 @@ function renderSlider(env: ReturnType<typeof createEnv>) {
   return { view, track }
 }
 
+it('点击当前档位后原生切换仍驱动霓虹', () => {
+  const env = createEnv()
+  const { track } = renderSlider(env)
+  fireEvent.pointerDown(track, { pointerId: 1, clientX: knobX(1) })
+  fireEvent.pointerUp(track, { pointerId: 1, clientX: knobX(1) })
+  expect(env.directorySelect).not.toHaveBeenCalled()
+  expect(env.runtime.interaction.getSnapshot().effortPreviewTier).toBeNull()
+  act(() => env.updateSelection({ ...env.directoryState.getSnapshot().current!, reasoningEffort: 'max' }))
+  expect(env.runtime.effectiveTier()).toBe('max')
+  env.ctx.dispose()
+})
+
+it('旧确认框不能关闭另一个会话的团队', () => {
+  const env = createEnv()
+  const Team = env.component('conversation.input.left', 'neon-glass-pet.team-switch')
+  const props = teamProps({ enabled: true }, { lastUsed: {} }, {}, {})
+  const view = render(<Team {...props} />)
+  fireEvent.click(screen.getByTestId('ngp-team-switch'))
+  expect(screen.getByRole('dialog')).toBeTruthy()
+  view.rerender(<Team {...props} sessionId="s2" />)
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(env.agentTeamsSetEnabled).not.toHaveBeenCalled()
+  env.ctx.dispose()
+})
+
+it.each([false, 'rejected'])('默认设置失败 %s 不冒充会话切换失败', async failure => {
+  const env = createEnv()
+  if (failure === false) env.configSet.mockResolvedValueOnce(false)
+  else env.configSet.mockRejectedValueOnce(new Error('save failed'))
+  const Team = env.component('conversation.input.left', 'neon-glass-pet.team-switch')
+  render(<Team {...teamProps({ enabled: false }, { lastUsed: null }, {}, {})} />)
+  fireEvent.click(screen.getByTestId('ngp-team-switch'))
+  await flush()
+  expect(screen.getByRole('alert').textContent).toContain('当前会话已切换')
+  expect(env.agentTeamsSetEnabled).toHaveBeenCalledTimes(1)
+  env.ctx.dispose()
+})
+
 describe('Obsidian-Prism 推理滑块与模型切换', () => {
   it('过滤 off 档仅显示 low/high/max；拖动实时预览 0 RPC，松手提交一次并保留色板映射', async () => {
     const env = createEnv()
