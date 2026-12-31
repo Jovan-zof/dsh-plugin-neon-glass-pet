@@ -1,0 +1,223 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 660" width="1200" height="660" role="img" aria-labelledby="title desc">
+  <title id="title">dsh-plugin-neon-glass-pet Architecture</title>
+  <desc id="desc">Zero-token pure-client Cordis plugin architecture for DeepSeek Harness (DSH 0.4.0+)</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#070b18"/>
+      <stop offset="50%" stop-color="#0d1326"/>
+      <stop offset="100%" stop-color="#091022"/>
+    </linearGradient>
+    <radialGradient id="glowCyan" cx="15%" cy="12%" r="48%">
+      <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#38bdf8" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowPurple" cx="85%" cy="16%" r="48%">
+      <stop offset="0%" stop-color="#a855f7" stop-opacity="0.24"/>
+      <stop offset="100%" stop-color="#a855f7" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowPink" cx="55%" cy="92%" r="45%">
+      <stop offset="0%" stop-color="#ec4899" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#ec4899" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="neonStroke" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#38bdf8"/>
+      <stop offset="35%" stop-color="#6366f1"/>
+      <stop offset="70%" stop-color="#a855f7"/>
+      <stop offset="100%" stop-color="#ec4899"/>
+    </linearGradient>
+    <linearGradient id="amberStroke" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#f59e0b"/>
+      <stop offset="100%" stop-color="#f43f5e"/>
+    </linearGradient>
+    <linearGradient id="emeraldStroke" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#34d399"/>
+      <stop offset="100%" stop-color="#22d3ee"/>
+    </linearGradient>
+    <marker id="arrowCyan" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#38bdf8"/>
+    </marker>
+    <marker id="arrowPurple" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#a855f7"/>
+    </marker>
+    <marker id="arrowEmerald" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#34d399"/>
+    </marker>
+    <style>
+      text { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif; }
+      .mono { font-family: 'SF Mono', Consolas, 'JetBrains Mono', monospace; }
+      .title { fill: #f8fafc; font-size: 22px; font-weight: 800; letter-spacing: 0.3px; }
+      .subtitle { fill: #94a3b8; font-size: 13px; font-weight: 500; }
+      .section-tag { fill: #7dd3fc; font-size: 11px; font-weight: 700; letter-spacing: 0.9px; text-transform: uppercase; }
+      .card-title { fill: #f1f5f9; font-size: 14.5px; font-weight: 700; }
+      .card-sub { fill: #cbd5e1; font-size: 12px; }
+      .card-muted { fill: #94a3b8; font-size: 11px; }
+      .pill-text { fill: #e2e8f0; font-size: 11px; font-weight: 600; }
+    </style>
+  </defs>
+
+  <!-- Canvas & Aurora Backdrop -->
+  <rect width="1200" height="660" rx="20" fill="url(#bg)"/>
+  <rect width="1200" height="660" rx="20" fill="url(#glowCyan)"/>
+  <rect width="1200" height="660" rx="20" fill="url(#glowPurple)"/>
+  <rect width="1200" height="660" rx="20" fill="url(#glowPink)"/>
+  <rect x="1" y="1" width="1198" height="658" rx="19" fill="none" stroke="rgba(148,163,184,0.22)" stroke-width="1.5"/>
+
+  <!-- Header -->
+  <text x="36" y="44" class="title">dsh-plugin-neon-glass-pet · Pure-Client Cordis Architecture</text>
+  <text x="36" y="66" class="subtitle">Zero LLM Tools · Zero Prompt Injection · Zero KV-Cache Impact · External React via DSH __ModuleLoader__</text>
+
+  <!-- Top Badges -->
+  <g transform="translate(868, 26)">
+    <rect x="0" y="0" width="142" height="28" rx="14" fill="rgba(52,211,153,0.14)" stroke="#34d399" stroke-width="1"/>
+    <text x="71" y="18" text-anchor="middle" fill="#6ee7b7" font-size="11.5" font-weight="700">0 Token Overhead</text>
+    <rect x="152" y="0" width="144" height="28" rx="14" fill="rgba(99,102,241,0.18)" stroke="#818cf8" stroke-width="1"/>
+    <text x="224" y="18" text-anchor="middle" fill="#c7d2fe" font-size="11.5" font-weight="700">DSH 0.4.0+ Client</text>
+  </g>
+
+  <!-- Top Row: Host vs Client Loader Boundary -->
+  <g transform="translate(36, 88)">
+    <!-- Host No-op Card -->
+    <rect x="0" y="0" width="338" height="74" rx="14" fill="rgba(15,23,42,0.72)" stroke="rgba(52,211,153,0.45)" stroke-width="1.2"/>
+    <text x="16" y="23" class="section-tag" fill="#34d399">HOST PROCESS (ESM)</text>
+    <text x="16" y="43" class="card-title mono">lib/index.js</text>
+    <text x="128" y="43" class="card-sub">Empty apply() No-Op</text>
+    <text x="16" y="61" class="card-muted">cordis.patch.yml inserts plugin · 0 tools / 0 prompts registered</text>
+
+    <!-- Client Loader Card -->
+    <rect x="358" y="0" width="770" height="74" rx="14" fill="rgba(15,23,42,0.76)" stroke="url(#neonStroke)" stroke-width="1.5"/>
+    <text x="376" y="23" class="section-tag">BROWSER CLIENT SHELL (CLASSIC IIFE)</text>
+    <text x="376" y="43" class="card-title mono">lib/client.js</text>
+    <text x="488" y="43" class="card-sub">Single window.__ModuleLoader__.load({ id, factory(require) })</text>
+    <text x="376" y="61" class="card-muted">External require("react") only · No bundled React/ReactDOM · Portals via DSH useDocumentPortal()</text>
+  </g>
+
+  <!-- Column 1: DSH Host Services & Dynamic Cordis Injection -->
+  <g transform="translate(36, 188)">
+    <rect x="0" y="0" width="286" height="438" rx="16" fill="rgba(15,23,42,0.68)" stroke="rgba(56,189,248,0.4)" stroke-width="1.2"/>
+    <text x="18" y="28" class="section-tag">1 · CORDIS FIBER &amp; CTX.INJECT</text>
+    <text x="18" y="48" class="card-title">DSH 0.4.0+ Client Services</text>
+    <text x="18" y="66" class="card-muted">Dynamic late-mount binding via bindOptionalService()</text>
+
+    <!-- Service Pills -->
+    <g transform="translate(18, 84)">
+      <rect x="0" y="0" width="250" height="42" rx="10" fill="rgba(30,41,59,0.72)" stroke="rgba(148,163,184,0.24)"/>
+      <text x="12" y="18" class="pill-text mono">ctx.slots (required)</text>
+      <text x="12" y="34" class="card-muted">slots.inject + slots.register (list slots)</text>
+
+      <rect x="0" y="52" width="250" height="42" rx="10" fill="rgba(30,41,59,0.72)" stroke="rgba(56,189,248,0.3)"/>
+      <text x="12" y="70" class="pill-text mono">theme &amp; theme/change</text>
+      <text x="12" y="86" class="card-muted">active.colorScheme (never touches data-ds-*)</text>
+
+      <rect x="0" y="104" width="250" height="42" rx="10" fill="rgba(30,41,59,0.72)" stroke="rgba(99,102,241,0.32)"/>
+      <text x="12" y="122" class="pill-text mono">sessions &amp; uiSession:sessionStatus</text>
+      <text x="12" y="138" class="card-muted">projectionsBySession · subagentCatalog · agentTeam</text>
+
+      <rect x="0" y="156" width="250" height="42" rx="10" fill="rgba(30,41,59,0.72)" stroke="rgba(168,85,247,0.34)"/>
+      <text x="12" y="174" class="pill-text mono">modelDirectories</text>
+      <text x="12" y="190" class="card-muted">directoryFor(sessionId) · reasoning.efforts</text>
+
+      <rect x="0" y="208" width="250" height="42" rx="10" fill="rgba(30,41,59,0.72)" stroke="rgba(236,72,153,0.32)"/>
+      <text x="12" y="226" class="pill-text mono">remote (session / subagents / teams)</text>
+      <text x="12" y="242" class="card-muted">selectModel · selectModelByUser · setEnabled</text>
+
+      <rect x="0" y="260" width="250" height="42" rx="10" fill="rgba(30,41,59,0.72)" stroke="rgba(52,211,153,0.32)"/>
+      <text x="12" y="278" class="pill-text mono">sidebarRight &amp; configForms</text>
+      <text x="12" y="294" class="card-muted">mounted · openResource(dsh-resource://...)</text>
+    </g>
+
+    <rect x="18" y="396" width="250" height="28" rx="8" fill="rgba(56,189,248,0.12)" stroke="rgba(56,189,248,0.32)"/>
+    <text x="143" y="414" text-anchor="middle" fill="#7dd3fc" font-size="11" font-weight="700">ctx.effect() -&gt; 100% Symmetric Dispose</text>
+  </g>
+
+  <!-- Column 2: PluginRuntime Core Controllers -->
+  <g transform="translate(366, 188)">
+    <rect x="0" y="0" width="388" height="438" rx="16" fill="rgba(15,23,42,0.76)" stroke="url(#neonStroke)" stroke-width="1.6"/>
+    <text x="18" y="28" class="section-tag" fill="#c084fc">2 · PLUGIN RUNTIME &amp; CONTROLLERS</text>
+    <text x="18" y="48" class="card-title">PluginRuntime (Single Cohesive Owner)</text>
+    <text x="18" y="66" class="card-muted">uSES Stores · TimerRegistry · Zero DOM / Listener Leaks</text>
+
+    <!-- GlassController -->
+    <rect x="18" y="84" width="352" height="68" rx="12" fill="rgba(30,41,59,0.78)" stroke="rgba(56,189,248,0.45)"/>
+    <text x="32" y="105" class="card-title">GlassController</text>
+    <text x="165" y="105" fill="#7dd3fc" font-size="11" font-weight="700">Matte / Liquid / Solid</text>
+    <text x="32" y="123" class="card-sub">:root[data-ngp-material][data-ngp-scheme] body</text>
+    <text x="32" y="140" class="card-muted">--dsw-alias-* + --dsw-specific-* · SVG grain · Reduced-Transparency</text>
+
+    <!-- NeonController -->
+    <rect x="18" y="164" width="352" height="68" rx="12" fill="rgba(30,41,59,0.78)" stroke="url(#amberStroke)"/>
+    <text x="32" y="185" class="card-title">NeonController</text>
+    <text x="162" y="185" fill="#fbbf24" font-size="11" font-weight="700">@property --dsh-neon-angle</text>
+    <text x="32" y="203" class="card-sub">5 Effort Tiers (7.5s Ice -&gt; 0.85s Solar Gold)</text>
+    <text x="32" y="220" class="card-muted">Idle 0.42 / 2.2x · Running 1.0x · Done 900ms Green · Error Red Pulse</text>
+
+    <!-- SessionBridge -->
+    <rect x="18" y="244" width="352" height="72" rx="12" fill="rgba(30,41,59,0.78)" stroke="rgba(168,85,247,0.45)"/>
+    <text x="32" y="265" class="card-title">SessionBridge &amp; Multi-Session Isolation</text>
+    <text x="32" y="283" class="card-sub">Root Active Session + Per-Session Effort Resolution</text>
+    <text x="32" y="301" class="card-muted">Normalizes running/tool/streaming/error/done + subagent status</text>
+
+    <!-- Bottom split: Squad + Anchor/Prefs -->
+    <rect x="18" y="328" width="170" height="92" rx="12" fill="rgba(30,41,59,0.78)" stroke="rgba(52,211,153,0.4)"/>
+    <text x="30" y="349" class="card-title" font-size="13.5">SubagentSquad</text>
+    <text x="30" y="368" class="card-muted">· Dynamic mini-pets</text>
+    <text x="30" y="384" class="card-muted">· 3s done celebrate</text>
+    <text x="30" y="400" class="card-muted">· dismissedDoneIds</text>
+    <text x="30" y="414" class="card-muted">· &gt;4 collapse +N</text>
+
+    <rect x="200" y="328" width="170" height="92" rx="12" fill="rgba(30,41,59,0.78)" stroke="rgba(148,163,184,0.34)"/>
+    <text x="212" y="349" class="card-title" font-size="13.5">Anchor &amp; Prefs</text>
+    <text x="212" y="368" class="card-muted">· [data-composer-card]</text>
+    <text x="212" y="384" class="card-muted">· Resize + MutationObs</text>
+    <text x="212" y="400" class="card-muted">· 150ms leave grace</text>
+    <text x="212" y="414" class="card-muted">· localStorage persist</text>
+  </g>
+
+  <!-- Column 3: Mounted DSH List Slots -->
+  <g transform="translate(798, 188)">
+    <rect x="0" y="0" width="366" height="438" rx="16" fill="rgba(15,23,42,0.68)" stroke="rgba(168,85,247,0.45)" stroke-width="1.2"/>
+    <text x="18" y="28" class="section-tag" fill="#f472b6">3 · DSH UI SLOTS (LIST CONTRIBUTION)</text>
+    <text x="18" y="48" class="card-title">Interactive Skin &amp; Controls</text>
+    <text x="18" y="66" class="card-muted">All popovers/modals via DSH useDocumentPortal()</text>
+
+    <!-- Slot 1: shell.overlay -->
+    <rect x="18" y="84" width="330" height="114" rx="12" fill="rgba(30,41,59,0.82)" stroke="url(#neonStroke)" stroke-width="1.3"/>
+    <text x="32" y="105" class="card-title">PetStageOverlay</text>
+    <text x="208" y="105" fill="#7dd3fc" font-size="10.5" class="mono">shell.overlay · #66</text>
+    <text x="32" y="124" class="card-sub">· Draggable Pixel Whale / Cat / Otter (Shiny)</text>
+    <text x="32" y="141" class="card-sub">· 5px drag vs pat · 28px magnetic rail snap</text>
+    <text x="32" y="158" class="card-sub">· 8 visual states · Hearts · Treats · Buddy Card</text>
+    <text x="32" y="175" class="card-sub">· Flowing .ngp-neon-frame + Subagent Squad</text>
+
+    <!-- Slot 2: conversation.input.left (effort) -->
+    <rect x="18" y="210" width="330" height="72" rx="12" fill="rgba(30,41,59,0.82)" stroke="rgba(245,158,11,0.5)"/>
+    <text x="32" y="231" class="card-title">ReasoningSnapSlider</text>
+    <text x="210" y="231" fill="#fbbf24" font-size="10.5" class="mono">input.left · #200</text>
+    <text x="32" y="250" class="card-sub">· 60fps drag preview (0 RPC) -&gt; drop 1 RPC</text>
+    <text x="32" y="267" class="card-muted">· SessionSignalProbe · Auto rollback on failure</text>
+
+    <!-- Slot 3: conversation.input.left (team) -->
+    <rect x="18" y="294" width="330" height="62" rx="12" fill="rgba(30,41,59,0.82)" stroke="url(#emeraldStroke)"/>
+    <text x="32" y="315" class="card-title">AgentTeamSwitch</text>
+    <text x="210" y="315" fill="#34d399" font-size="10.5" class="mono">input.left · #210</text>
+    <text x="32" y="334" class="card-sub">· Subagent lock · Mid-session confirm modal</text>
+
+    <!-- Slot 4: header utilities -->
+    <rect x="18" y="368" width="330" height="52" rx="12" fill="rgba(30,41,59,0.82)" stroke="rgba(148,163,184,0.35)"/>
+    <text x="32" y="389" class="card-title">SkinHeaderMenu</text>
+    <text x="172" y="389" fill="#cbd5e1" font-size="10.5" class="mono">header.utilities · #110</text>
+    <text x="32" y="407" class="card-muted">Material · Neon · Aurora · Species · Shiny · Reset</text>
+  </g>
+
+  <!-- Connector Arrows -->
+  <g fill="none" stroke-width="2">
+    <!-- Col 1 -> Col 2 -->
+    <path d="M 322 308 L 360 308" stroke="#38bdf8" marker-end="url(#arrowCyan)"/>
+    <path d="M 322 406 L 360 406" stroke="#a855f7" marker-end="url(#arrowPurple)"/>
+    <path d="M 322 504 L 360 504" stroke="#34d399" marker-end="url(#arrowEmerald)"/>
+
+    <!-- Col 2 -> Col 3 -->
+    <path d="M 754 320 L 792 320" stroke="#38bdf8" marker-end="url(#arrowCyan)"/>
+    <path d="M 754 434 L 792 434" stroke="#a855f7" marker-end="url(#arrowPurple)"/>
+    <path d="M 754 514 L 792 514" stroke="#34d399" marker-end="url(#arrowEmerald)"/>
+  </g>
+</svg>

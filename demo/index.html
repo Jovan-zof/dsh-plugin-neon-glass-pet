@@ -9,6 +9,12 @@
      用来验证插件的 body 作用域玻璃变量能够覆盖宿主 body 默认值 */
   * { box-sizing: border-box; }
   html, body { height: 100%; }
+  :root {
+    --dsh-neon-color-1: #3b82f6;
+    --dsh-neon-color-2: #6366f1;
+    --dsh-neon-color-3: #818cf8;
+    --dsh-neon-color-4: #38bdf8;
+  }
   body {
     --dsw-alias-bg-base: #f4f7fc;
     --dsw-alias-bg-layer-1: #ffffff;
@@ -23,10 +29,6 @@
     --dsw-specific-sidebar-fill: #eef3fa;
     --dsw-specific-bubble: rgba(59, 130, 246, 0.12);
     --dsw-specific-menu: #ffffff;
-    --dsh-neon-color-1: #3b82f6;
-    --dsh-neon-color-2: #6366f1;
-    --dsh-neon-color-3: #818cf8;
-    --dsh-neon-color-4: #38bdf8;
     margin: 0;
     font-family: var(--dsw-font-family, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif);
     color: var(--dsw-alias-label-primary, #0f172a);
